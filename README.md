@@ -11,7 +11,13 @@ SmoothOrbit pairs Smooth's taskbar and Start experience with WinOrbit's desktop 
 
 ## Screenshots and demos
 
-These upstream previews show the desktop features included in SmoothOrbit.
+### SmoothOrbit in use
+
+![SmoothOrbit desktop with the floating taskbar and the collapsed WinOrbit island](docs/screenshots/smoothorbit-desktop.png)
+
+![SmoothOrbit with WinOrbit’s Now Playing panel expanded above the Smooth taskbar](docs/screenshots/smoothorbit-now-playing.png)
+
+The previews below are from the upstream projects.
 
 ### Smooth taskbar and Start
 
