@@ -1,0 +1,140 @@
+name: SmoothOrbit installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Installer version (X.Y.Z)
+        required: true
+        default: '0.1.0'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.404'
+
+      - name: Build installer
+        id: build
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $version = $env:INPUT_VERSION
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $version = $env:GITHUB_REF_NAME.Substring(1) }
+          if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Use X.Y.Z for a manual build or vX.Y.Z for a release tag.'
+          }
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --version=6.7.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\Start.ps1 -InstallerVersion $version -InnoCompiler $iscc
+          $installer = "build/SmoothOrbit-Setup-$version-x64.exe"
+          if (!(Test-Path -LiteralPath $installer -PathType Leaf)) {
+            throw "Build did not produce $installer."
+          }
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path -Leaf $installer)" | Set-Content -LiteralPath build/SHA256SUMS.txt -Encoding ascii
+          "installer=$installer" >> $env:GITHUB_OUTPUT
+
+      - name: Verify installation
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.build.outputs.installer }}
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'SmoothOrbit Smoke Test'
+          $log = Join-Path $env:RUNNER_TEMP 'SmoothOrbit-install.log'
+          $arguments = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$destination`" /LOG=`"$log`""
+          $install = Start-Process -FilePath $env:INSTALLER -ArgumentList $arguments -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log -ErrorAction SilentlyContinue
+            throw "Installer exited with code $($install.ExitCode)."
+          }
+
+          $launcher = Join-Path $destination 'SmoothOrbit.exe'
+          foreach ($file in @($launcher, "$destination\clients\smooth.exe", "$destination\clients\WinOrbit\WinOrbit.exe")) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
+          }
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = Join-Path $desktop 'SmoothOrbit.lnk'
+          if (!(Test-Path -LiteralPath $shortcut) -or $shell.CreateShortcut($shortcut).TargetPath -ne $launcher) {
+            throw 'The desktop shortcut does not point to SmoothOrbit.exe.'
+          }
+
+          $env:SMOOTHORBIT_HOME = Join-Path $env:RUNNER_TEMP 'SmoothOrbit Smoke Data'
+          $prepare = Start-Process -FilePath $launcher -ArgumentList '--prepare-data' -Wait -PassThru
+          if ($prepare.ExitCode -ne 0 -or !(Test-Path -LiteralPath $env:SMOOTHORBIT_HOME -PathType Container)) {
+            throw 'The installed launcher could not initialize its data folder.'
+          }
+          'Validated silent installation, bundled executables, desktop shortcut, and launcher initialization.'
+
+      - name: Attest installer
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.build.outputs.installer }}
+
+      - name: Verify attestation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER: ${{ steps.build.outputs.installer }}
+        run: gh attestation verify "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/installer.yml"
+
+      - name: Upload installer and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SmoothOrbit-installer
+          path: |
+            ${{ steps.build.outputs.installer }}
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: SmoothOrbit-installer
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+            --title "SmoothOrbit $GITHUB_REF_NAME" --generate-notes \
+            "SmoothOrbit-Setup-${GITHUB_REF_NAME#v}-x64.exe" SHA256SUMS.txt
