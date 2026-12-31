@@ -1,0 +1,438 @@
+diff --git a/docs/PRIVACY.md b/docs/PRIVACY.md
+index 4e5eba4..cfded65 100644
+--- a/docs/PRIVACY.md
++++ b/docs/PRIVACY.md
+@@ -184,3 +184,7 @@ The Store version declares what it may use, and the Store shows that list on its
+ ## 6. What is *not* WinOrbit
+ 
+ Windows itself (Windows Update, Defender, Microsoft Store), the NVIDIA driver, Wallpaper Engine/Steam and Rainmeter are separate programs with their own network behaviour. WinOrbit does not change, block or inspect their traffic.
++
++## CalendarSync custom build
++
++The local adapter shares editable events with the CalendarSync process through the current user's DJCalendar folder. The separate bridge can send event IDs, titles, start and end times, and deletions to the Google primary calendar after OAuth consent. The bridge encrypts Google tokens using Windows DPAPI for the signed-in user. Event data on disk is readable by that user.
+diff --git a/docs/USER-GUIDE.md b/docs/USER-GUIDE.md
+index 8a40701..59154a6 100644
+--- a/docs/USER-GUIDE.md
++++ b/docs/USER-GUIDE.md
+@@ -211,7 +211,7 @@ In **Dynamic Island → Island greetings**, one switch turns both greetings on o
+ ### Using the island
+ 
+ * **Click** the capsule to expand; **Esc** or clicking elsewhere collapses it. It also collapses a few seconds after the pointer leaves (configurable; pin it open with the pin button).
+-* **Scroll** on the capsule to change volume (a page you were already scrolling when the pointer slid over it keeps the wheel). Hold **Ctrl** and it is the volume of the app in front alone (or of the one that plays, if that app is silent); hold **Shift** and it is the screen's brightness, on displays that let apps change it. **Middle-click** it to play or pause. **Swipe sideways** on it (two fingers on a touchpad, or tilt the mouse wheel) to skip to the next or previous track (Dynamic Island › Music on the island › Swipe to skip tracks). Both work even when Windows' "Scroll inactive windows when I hover over them" is off. **Drag** it to move it; **right-click** for quick options.
++* **Scroll down** over the capsule or tab bar to go to the next tab and **scroll up** to go to the previous one. Scrolling over a list or slider inside an open tab still controls that content. While the capsule is closed, hold **Ctrl** to change app volume, **Shift** for brightness, or **Ctrl+Shift** for master volume. **Middle-click** it to play or pause. **Swipe sideways** on it (two fingers on a touchpad, or tilt the mouse wheel) to skip to the next or previous track (Dynamic Island › Music on the island › Swipe to skip tracks). Both work even when Windows' "Scroll inactive windows when I hover over them" is off. **Drag** it to move it; **right-click** for quick options.
+ * **Microphone pill** — while an app uses your microphone (a call in Teams, Zoom, Discord, a recording in OBS), the capsule shows a mute button, the app's name, how long the call has lasted and three orange bars that follow your voice. Press the button to mute: it's Windows' own microphone mute, the same switch as the taskbar's, so the app can't hear you whatever it is; the button turns red and the pill says "muted". Muting from the keyboard or Settings shows here within half a second. **Mute or unmute the microphone** in Settings › Keyboard shortcuts gives it a shortcut of its own that works in every app, in a call or not (none is set until you choose one). After a call of a minute or more the island says how long it was ("Teams · 24 min"); leaving and coming back within 20 seconds counts as the same call. If several apps use the mic, the pill shows the first and "+2". The level comes from Windows' meter, which only reports how loud the app's existing stream is; WinOrbit never opens or records the microphone. Turn it off in Dynamic Island › Calls and privacy › Microphone pill (the orange privacy dot then comes back).
+ * **Privacy dots**: orange while an app uses your microphone, green for the camera, blue for location; hover the dot to see which app. WinOrbit finds microphone use in Windows' list of apps that are recording, so it works for browsers too (a call in Brave, Chrome or Edge shows the browser's name) and on every Windows version. For the camera and location it reads the "currently in use" record that Windows keeps for its own privacy settings. Newer Windows 11 builds keep that record where only administrators can read it, so on those the green and blue dots may not appear; the microphone still does.
+ * **Look** (Dynamic Island › Appearance › Material): **Glass** frosts your wallpaper, **Gradient** fades from your accent colour into your wallpaper's colours (opaque), **Smoked** is a deep tint, **Solid** is opaque in the theme's colour, and **Black** is plain true black with one fine light edge: no wallpaper colour, glow or highlight, and always light text, even with a light theme. Black is the cleanest look and the cheapest to draw. A coloured rim, if you pick one, still shows on it.
+@@ -452,7 +452,7 @@ In **Dynamic Island → Island greetings**, one switch turns both greetings on o
+   * **Quote** — a short quote each day, in turn. Right-click for **Next quote**, **Add my own quote…** (text, then the author), **Only my quotes** and **Remove my quotes…**. Your quotes are saved with the widget on this PC.
+ * **Prayer times** *(add-on: switch it on under Settings › **Add-ons** first; until then nothing of it shows)* — the five prayers on the sun's real path over your town: the curve is how high the sun stands through the day, the thin line is the horizon, each prayer sits where the sun is at its time and the next one is marked. Large adds a list and the Hijri date; the small sizes show the next prayer alone. Settings › **Your place** has the place, and Settings › **Prayer times** the method (Automatic follows Windows' region), the Standard or Hanafi Asr, corrections in minutes, the Hijri date a day earlier or later, and a quiet card on the island when a prayer begins (off by default, no sound). The times are worked out on this PC and shown on its clock. Mosques can differ by a few minutes, so compare once with yours and set the corrections. Where the night never gets dark enough, Fajr and Isha take a share of the night (a seventh above 48° north or south, half elsewhere). In the launcher, "next prayer", "asr" or "iftar" shows the times.
+ * **Your day** — the Day tab as a widget (Medium or Large): the line of your day, your first three trackers, and the glass of water; Large adds what is next, your tasks and this week, with today's letter in a solid pill.
+-* **Your day at a glance** — five small widgets for one part of it each: **Now** (what runs and for how long, or what is next, with a play button), **Water** (a glass that fills; click it for each one), **Goals** (your first three trackers as pictures that grow to their dotted goal), **Week** (this week day by day, today's letter in a solid pill) and **Day line** (only the line, straight on the wallpaper). Right-click one › **Shows** to turn it into another.
++* **Your day at a glance** — five small widgets for one part of it each: **Now** (what runs and for how long, or what is next, with a play button), **Water** (a glass that fills; click it for each one), **Goals** (up to six trackers, arranged in two rows of three when all six are shown), **Week** (this week day by day, today's letter in a solid pill) and **Day line** (only the line, straight on the wallpaper). Right-click one › **Shows** to turn it into another.
+ * **Desktop sets** (top of the Widgets page) — a whole look in one click: a clock skin with the pieces made for it, a theme, the island's glance and liquid glass on or off. Each card shows the set live on a picture of your wallpaper. **Use** replaces the widgets on your desktop (on your main display) with the set's; **Profiles › Restore previous desktop** brings your own back, also after trying several sets in a row. Built in: **Orbit**, **Poster**, **Terminal**, **Heavy night** and **Hairline**. The tray menu's **Desktop set** switches without opening WinOrbit; it asks first, like **Use**.
+   * **Save my desktop as a set…** keeps the look of what's showing now (positions are saved as shares of the screen, so the set fits any screen size). Pinned apps, photos, your own quotes, your greeting name, notes and tasks stay out of a set; save a **profile** to keep those too.
+   * **Share** (the arrow on a card) saves a `.winorbitset` file to send to a friend; **Import a set…** reads one. Shared files leave out your own things: pinned apps and their paths, the greeting's name and what you typed (quotes, a Text widget's words, a note's title, a countdown's name and day, a city added by name). A custom theme goes with the set. Imported sets are checked first: unknown widgets are dropped, at most 24 widgets are kept and every position is kept on screen.
+@@ -612,3 +612,7 @@ If you have both versions installed, only one runs at a time: quit one before st
+ * **Download indicator** recognises browsers' temporary download files in the Downloads folder only; it can't show percentage progress.
+ * **Rainmeter** skins can't be rendered inside WinOrbit; they keep running in Rainmeter. WinOrbit and Rainmeter widgets are managed side by side, not merged into one engine.
+ * The installer is **unsigned**.
++
++## CalendarSync custom build
++
++Events typed in WinOrbit are shared with the CalendarSync tray application and Smooth. Click a synced event in the island calendar to open WinOrbit's event editor. Change its title, start or end, or choose Delete. The editor uses India Standard Time. The dashboard and launcher keep their normal event actions. Imported ICS feeds remain under their original source.
+diff --git a/src/WinOrbit/App.xaml.cs b/src/WinOrbit/App.xaml.cs
+index 309056a..ffbae55 100644
+--- a/src/WinOrbit/App.xaml.cs
++++ b/src/WinOrbit/App.xaml.cs
+@@ -209,6 +209,7 @@ public partial class App : Application
+         };
+ 
+         Hub.Island = new IslandController(Dispatcher);
++        DjBridge.Start();
+         Hub.Widgets = new WidgetManager(Dispatcher);
+         Hub.Profiles = new ProfileService();
+         Hub.Profiles.Load();
+diff --git a/src/WinOrbit/Core/UserData.cs b/src/WinOrbit/Core/UserData.cs
+index 5b43e79..19b5f2b 100644
+--- a/src/WinOrbit/Core/UserData.cs
++++ b/src/WinOrbit/Core/UserData.cs
+@@ -74,6 +74,7 @@ public sealed class DayMark
+ /// <summary>An event added in the island's calendar. Stays on this PC.</summary>
+ public sealed class CalendarEvent
+ {
++    public string? CalendarSyncId { get; set; }
+     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+     /// <summary>The day (date part only), wherever you are.</summary>
+     public DateTime Date { get; set => field = DateTime.SpecifyKind(value, DateTimeKind.Unspecified); }
+@@ -97,6 +98,7 @@ public sealed class CalendarEvent
+ /// <summary>User content (notes, tasks, session history). Local only.</summary>
+ public sealed class UserData
+ {
++    public string? CalendarSyncState { get; set; }
+     public Dictionary<string, string> Notes { get; set; } = new();
+     public Dictionary<string, List<TaskItem>> Tasks { get; set; } = new();
+     private static readonly string[] Filled = ["mine", "text", "date", "items", "folder"];
+diff --git a/src/WinOrbit/Design/Glide.cs b/src/WinOrbit/Design/Glide.cs
+index e2ed6b8..5c982d2 100644
+--- a/src/WinOrbit/Design/Glide.cs
++++ b/src/WinOrbit/Design/Glide.cs
+@@ -1,5 +1,6 @@
+ using System.Windows;
+ using System.Windows.Controls;
++using System.Windows.Controls.Primitives;
+ using System.Windows.Input;
+ using System.Windows.Media;
+ 
+@@ -43,6 +44,8 @@ internal sealed class Glide
+     private static void OnWheel(object sender, MouseWheelEventArgs e)
+     {
+         var view = (ScrollViewer)sender;
++        // A text editor forwards wheel events back to its own scroll host. Bouncing them to its parent re-enters that route.
++        if (view.TemplatedParent is TextBoxBase) return;
+         if (e.Handled || e.Delta == 0 || view.CanContentScroll && view.ScrollableHeight > 0) return;   // lists that scroll by item keep WPF's way
+         e.Handled = true;
+         if (view.ScrollableHeight > 0 && view.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled)
+diff --git a/src/WinOrbit/Island/IslandWindow.Calendar.cs b/src/WinOrbit/Island/IslandWindow.Calendar.cs
+index 3449f53..e5b2160 100644
+--- a/src/WinOrbit/Island/IslandWindow.Calendar.cs
++++ b/src/WinOrbit/Island/IslandWindow.Calendar.cs
+@@ -114,26 +114,43 @@ public partial class IslandWindow
+         when.Margin = new Thickness(0, 0, 7, 0); when.VerticalAlignment = VerticalAlignment.Center; when.MinWidth = 34;
+         var title = Ui.Text(ev.Title, "Text.Body", 12.5);
+         title.TextTrimming = TextTrimming.CharacterEllipsis; title.VerticalAlignment = VerticalAlignment.Center; title.ToolTip = ev.Title;
+-        // Faded out rather than hidden, so the keyboard (Tab) and screen readers can still reach it.
+-        var remove = new Button { Content = Glyph.Cancel, FontSize = 9, Width = 20, Height = 20, ToolTip = Lang.T("Remove"), Opacity = 0 };
+-        remove.SetResourceReference(StyleProperty, "Button.Icon");
+-        System.Windows.Automation.AutomationProperties.SetName(remove, Lang.F($"Remove {ev.Title}"));
+-        remove.Click += (_, _) =>
++        if (ev.Source is null)
+         {
+-            Day.DayBoard.Remove(ev);
+-            UpdateCalendar();
+-            CalView.Build();
+-        };
+-        row.MouseEnter += (_, _) => remove.Opacity = 1;
+-        row.MouseLeave += (_, _) => { if (!remove.IsKeyboardFocused) remove.Opacity = 0; };
+-        remove.GotKeyboardFocus += (_, _) => remove.Opacity = 1;
+-        remove.LostKeyboardFocus += (_, _) => { if (!row.IsMouseOver) remove.Opacity = 0; };
++            // The edit target sits behind the labels and the separate travel-time control.
++            var edit = new Button { Padding = new Thickness(0), Cursor = Cursors.Hand, ToolTip = ev.Title };
++            edit.SetResourceReference(StyleProperty, "Button.Ghost");
++            System.Windows.Automation.AutomationProperties.SetName(edit, Lang.F($"Edit {ev.Title}"));
++            edit.Click += (_, _) => DjBridge.EditEvent(ev);
++            Grid.SetColumnSpan(edit, 4);
++            Grid.SetRowSpan(edit, 2);
++            row.Children.Add(edit);
++            bar.IsHitTestVisible = when.IsHitTestVisible = title.IsHitTestVisible = false;
++        }
++        else
++        {
++            // Faded out rather than hidden, so the keyboard (Tab) and screen readers can still reach it.
++            var remove = new Button { Content = Glyph.Cancel, FontSize = 9, Width = 20, Height = 20, ToolTip = Lang.T("Remove"), Opacity = 0 };
++            remove.SetResourceReference(StyleProperty, "Button.Icon");
++            System.Windows.Automation.AutomationProperties.SetName(remove, Lang.F($"Remove {ev.Title}"));
++            remove.Click += (_, _) =>
++            {
++                Day.DayBoard.Remove(ev);
++                UpdateCalendar();
++                CalView.Build();
++            };
++            row.MouseEnter += (_, _) => remove.Opacity = 1;
++            row.MouseLeave += (_, _) => { if (!remove.IsKeyboardFocused) remove.Opacity = 0; };
++            remove.GotKeyboardFocus += (_, _) => remove.Opacity = 1;
++            remove.LostKeyboardFocus += (_, _) => { if (!row.IsMouseOver) remove.Opacity = 0; };
++            Grid.SetColumn(remove, 3);
++            row.Children.Add(remove);
++        }
+ 
+         Grid.SetRowSpan(bar, 2);
+         FrameworkElement time = when;
+         if (ev.Start is { } begins && begins > DateTime.Now && !ev.AtTimeOnly) time = TravelButton(ev, when, row);
+-        Grid.SetColumn(time, 1); Grid.SetColumn(title, 2); Grid.SetColumn(remove, 3);
+-        row.Children.Add(bar); row.Children.Add(time); row.Children.Add(title); row.Children.Add(remove);
++        Grid.SetColumn(time, 1); Grid.SetColumn(title, 2);
++        row.Children.Add(bar); row.Children.Add(time); row.Children.Add(title);
+         if (ev.Start is { } start && start < DateTime.Now) row.Opacity = 0.5;   // already happened
+         return row;
+     }
+@@ -146,6 +163,7 @@ public partial class IslandWindow
+         var button = new Button { Content = when, Width = double.NaN, Height = 20, Margin = new Thickness(-5, 0, 2, 0) };   // the hover shape reaches past the text, which stays in line
+         button.SetResourceReference(StyleProperty, "Button.Icon");
+         var leave = Ui.Text("", "Text.Caption", 10.5);
++        leave.IsHitTestVisible = false;
+         leave.TextTrimming = TextTrimming.CharacterEllipsis; leave.TextWrapping = TextWrapping.NoWrap;
+         Grid.SetRow(leave, 1); Grid.SetColumn(leave, 1); Grid.SetColumnSpan(leave, 3);
+         row.Children.Add(leave);
+diff --git a/src/WinOrbit/Island/IslandWindow.Call.cs b/src/WinOrbit/Island/IslandWindow.Call.cs
+index 6f05691..c1479fa 100644
+--- a/src/WinOrbit/Island/IslandWindow.Call.cs
++++ b/src/WinOrbit/Island/IslandWindow.Call.cs
+@@ -203,7 +203,9 @@ public partial class IslandWindow
+                 var delta = (short)((data.MouseData >> 16) & 0xFFFF);
+                 if (OverPill(data.Pt))
+                 {
+-                    var used = msg == Interop.Native.WM_MOUSEHWHEEL ? OnSideScroll(delta) : OnUpDownScroll(delta);
++                    var used = msg == Interop.Native.WM_MOUSEHWHEEL
++                        ? OnSideScroll(delta)
++                        : (!_expanded || TabBar.IsMouseOver) && OnUpDownScroll(delta);
+                     if (used) return new IntPtr(1);   // ours: the app in front doesn't scroll too
+                 }
+                 else Dispatcher.BeginInvoke(() => { if (!Pill.IsMouseOver) SetWheelHook(false); });
+@@ -238,7 +240,7 @@ public partial class IslandWindow
+ }
+ 
+ /// <summary>
+-/// A page being scrolled when the pointer slides over the island must not change the volume: the wheel counts only
++/// A page being scrolled when the pointer slides over the island keeps the wheel: it counts only
+ /// 300 ms after the pointer arrived, and a scroll already under way then stays the page's until it pauses, a second at most.
+ /// </summary>
+ internal sealed class WheelGuard
+diff --git a/src/WinOrbit/Island/IslandWindow.Motion.cs b/src/WinOrbit/Island/IslandWindow.Motion.cs
+index 9799f3d..5c16311 100644
+--- a/src/WinOrbit/Island/IslandWindow.Motion.cs
++++ b/src/WinOrbit/Island/IslandWindow.Motion.cs
+@@ -271,12 +271,10 @@ public partial class IslandWindow
+         if (e.Key == Key.Escape) { if (_editingTabs) ShowTab(_tab); else Collapse(); e.Handled = true; return; }
+         if (typing) return;
+         var tabs = ActiveTabs();
+-        var i = Math.Max(0, tabs.IndexOf(_tab));
+         if (e.Key is Key.Right or Key.Left && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not (Slider or PillSlider or Day.DayLine or WeatherThread or Press)
+             && !(_tab == "focus" && TabFocus.IsKeyboardFocusWithin && Keyboard.FocusedElement is RadioButton))
+         {
+-            var next = tabs[(i + (e.Key == Key.Right ? 1 : tabs.Count - 1)) % tabs.Count];
+-            ShowTab(next);
++            ShowTab(TabAfter(tabs, _tab, e.Key == Key.Right ? 1 : -1));
+             e.Handled = true;
+         }
+         else if (e.Key == Key.Space && _tab == "media" && Keyboard.FocusedElement is not ButtonBase) { Hub.Media.PlayPause(); e.Handled = true; }
+diff --git a/src/WinOrbit/Island/IslandWindow.Navigation.cs b/src/WinOrbit/Island/IslandWindow.Navigation.cs
+index 8fd3edf..0d1a71c 100644
+--- a/src/WinOrbit/Island/IslandWindow.Navigation.cs
++++ b/src/WinOrbit/Island/IslandWindow.Navigation.cs
+@@ -93,6 +93,12 @@ public partial class IslandWindow
+         return tabs.Select((id, i) => (id, i)).OrderBy(t => Rank(t.id)).ThenBy(t => t.i).Select(t => t.id).ToList();
+     }
+ 
++    internal static string TabAfter(List<string> tabs, string current, int steps)
++    {
++        var index = Math.Max(0, tabs.IndexOf(current));
++        return tabs[(index + steps % tabs.Count + tabs.Count) % tabs.Count];
++    }
++
+     private void BuildTabs()
+     {
+         Tabs.Children.Clear();
+diff --git a/src/WinOrbit/Island/IslandWindow.Pointer.cs b/src/WinOrbit/Island/IslandWindow.Pointer.cs
+index 68789f5..4b41f5e 100644
+--- a/src/WinOrbit/Island/IslandWindow.Pointer.cs
++++ b/src/WinOrbit/Island/IslandWindow.Pointer.cs
+@@ -2,6 +2,7 @@ using System.IO;
+ using System.Windows;
+ using System.Windows.Controls;
+ using System.Windows.Input;
++using System.Windows.Media;
+ using WinOrbit.Design;
+ using WinOrbit.Interop;
+ using WinOrbit.Services;
+@@ -95,9 +96,14 @@ public partial class IslandWindow
+         else if (target == PressTarget.Island) Expand(false);
+     }
+ 
+-    private void OnWheel(object sender, MouseWheelEventArgs e) { if (OnUpDownScroll(e.Delta)) e.Handled = true; }
++    private void OnWheel(object sender, MouseWheelEventArgs e)
++    {
++        if (_expanded && (NotesBox.IsMouseOver || e.OriginalSource is Visual source && FindParent<ScrollViewer>(source) is not null)) return;
++        if (OnUpDownScroll(e.Delta)) e.Handled = true;
++    }
+ 
+     private readonly WheelGuard _wheelGuard = new();
++    private WheelSteps _tabWheel;
+ 
+     /// <summary>The volume after a turn of the wheel: a notch is two hundredths, and a touchpad's small steps their share of that.</summary>
+     internal static double VolumeAfter(double volume, int delta) => Math.Clamp(volume + delta / 120.0 * 0.02, 0, 1);
+@@ -111,11 +117,29 @@ public partial class IslandWindow
+         Hub.Media.PlayPause();
+     }
+ 
+-    /// <summary>The wheel over the collapsed capsule changes the volume (see <see cref="WheelAim"/>). Returns true when it was used.</summary>
++    /// <summary>Scroll through tabs, or adjust sound and brightness with a modifier on the capsule.</summary>
+     private bool OnUpDownScroll(int delta)
+     {
+-        if (_expanded || delta == 0 || _wheelGuard.Stray(Environment.TickCount64)) return false;
+-        if (Aim() is var aim && aim != WheelAim.Volume)
++        if (delta == 0 || _autoHidden || _editingTabs || _wheelGuard.Stray(Environment.TickCount64)) return false;
++        var aim = Aim();
++        if (aim == WheelAim.Tabs)
++        {
++            // Native wheel input can arrive while another app has focus. Queue the UI work outside the hook.
++            var steps = _tabWheel.Take(delta);
++            if (steps != 0) Dispatcher.BeginInvoke(() =>
++            {
++                if (!_closing && IsVisible && !_editingTabs && !_autoHidden)
++                {
++                    var tabs = ActiveTabs();
++                    ExpandOn(TabAfter(tabs, _tab, -steps));
++                    Poke();
++                }
++            });
++            return true;
++        }
++        _tabWheel = default;
++        if (_expanded) return false;
++        if (aim != WheelAim.Volume)
+         {
+             Dispatcher.BeginInvoke(() => { if (aim == WheelAim.App) TurnApp(delta); else TurnLight(delta); });   // the wheel itself must not wait for it
+             return true;
+diff --git a/src/WinOrbit/Island/IslandWindow.Wheel.cs b/src/WinOrbit/Island/IslandWindow.Wheel.cs
+index 973c370..4ee9953 100644
+--- a/src/WinOrbit/Island/IslandWindow.Wheel.cs
++++ b/src/WinOrbit/Island/IslandWindow.Wheel.cs
+@@ -5,14 +5,20 @@ using WinOrbit.Services;
+ 
+ namespace WinOrbit.Island;
+ 
+-/// <summary>What a turn of the wheel over the closed capsule changes: with Ctrl the app in front, with Shift the brightness.</summary>
+-internal enum WheelAim { Volume, App, Brightness }
++/// <summary>What a turn of the wheel changes. Plain scrolling switches tabs.</summary>
++internal enum WheelAim { Tabs, Volume, App, Brightness }
+ 
+ public partial class IslandWindow
+ {
+     private const int FreshMs = 2500;   // turns closer together than this carry on from the last one
+ 
+-    internal static WheelAim AimOf(bool ctrl, bool shift) => ctrl == shift ? WheelAim.Volume : ctrl ? WheelAim.App : WheelAim.Brightness;
++    internal static WheelAim AimOf(bool ctrl, bool shift) => (ctrl, shift) switch
++    {
++        (false, false) => WheelAim.Tabs,
++        (true, false) => WheelAim.App,
++        (false, true) => WheelAim.Brightness,
++        _ => WheelAim.Volume,
++    };
+ 
+     // Asked at the turn itself: the island never has the keyboard, so WPF doesn't know which keys are down.
+     private static WheelAim Aim() => AimOf(Native.GetAsyncKeyState(Native.VK_CONTROL) < 0, Native.GetAsyncKeyState(Native.VK_SHIFT) < 0);
+diff --git a/src/WinOrbit/Island/IslandWindow.xaml.cs b/src/WinOrbit/Island/IslandWindow.xaml.cs
+index 15600b4..a1a8afe 100644
+--- a/src/WinOrbit/Island/IslandWindow.xaml.cs
++++ b/src/WinOrbit/Island/IslandWindow.xaml.cs
+@@ -251,7 +251,7 @@ public partial class IslandWindow : Window
+         Pill.PreviewMouseWheel += (_, _) => Poke();
+         PreviewKeyDown += (_, _) => Poke();
+         Pill.MouseWheel += OnWheel;
+-        Pill.MouseEnter += (_, _) => _wheelGuard.Arrive(Environment.TickCount64);
++        Pill.MouseEnter += (_, _) => { _tabWheel = default; _wheelGuard.Arrive(Environment.TickCount64); };
+         Pill.MouseDown += OnMiddle;
+         Pill.MouseRightButtonUp += (_, e) => { if (!_expanded) { ShowMenu(); e.Handled = true; } };
+     }
+diff --git a/src/WinOrbit/Shell/Pages/IslandPage.cs b/src/WinOrbit/Shell/Pages/IslandPage.cs
+index c0eae9e..f62746d 100644
+--- a/src/WinOrbit/Shell/Pages/IslandPage.cs
++++ b/src/WinOrbit/Shell/Pages/IslandPage.cs
+@@ -10,7 +10,7 @@ namespace WinOrbit.Shell.Pages;
+ public sealed class IslandPage : PageBase
+ {
+     public override string Title => Lang.T("Dynamic Island");
+-    public override string Subtitle => Lang.F($"Click it to open, scroll on it for volume, drag it to move. {Hub.Settings.General.HotkeyIsland} opens it from the keyboard.");
++    public override string Subtitle => Lang.F($"Click it to open, scroll on it to switch tabs, drag it to move. {Hub.Settings.General.HotkeyIsland} opens it from the keyboard.");
+     private static IslandSettings S => Hub.Settings.Island;
+     /// <summary>How long copies can be kept; 0 is until WinOrbit quits.</summary>
+     private static readonly int[] ClipHours = [0, 1, 8, 24];
+diff --git a/src/WinOrbit/Widgets/GlanceWidget.cs b/src/WinOrbit/Widgets/GlanceWidget.cs
+index 48c68d9..a5b2e1a 100644
+--- a/src/WinOrbit/Widgets/GlanceWidget.cs
++++ b/src/WinOrbit/Widgets/GlanceWidget.cs
+@@ -2,6 +2,7 @@ using System.Globalization;
+ using System.Windows;
+ using System.Windows.Automation;
+ using System.Windows.Controls;
++using System.Windows.Controls.Primitives;
+ using WinOrbit.Core;
+ using WinOrbit.Day;
+ using WinOrbit.Design;
+@@ -21,7 +22,7 @@ internal sealed class GlanceWidget : WidgetView
+     [
+         ("now", Lang.T("Now"), Lang.T("What is running and for how long, or what is next."), "s", false),
+         ("water", Lang.T("Water"), Lang.T("A glass that fills up as you drink. Press it for each one."), "s", false),
+-        ("goals", Lang.T("Goals"), Lang.T("Your first three trackers as pictures that grow to their goals."), "m", false),
++        ("goals", Lang.T("Goals"), Lang.T("Up to six trackers as pictures that grow to their goals."), "l", false),
+         ("week", Lang.T("Week"), Lang.T("This week, day by day."), "s", false),
+         ("line", Lang.T("Day line"), Lang.T("Only the line of your day, straight on the wallpaper."), "w", true),
+     ];
+@@ -152,29 +153,31 @@ internal sealed class GlanceWidget : WidgetView
+ 
+     private Action<DateTime> Goals()
+     {
+-        var row = new Grid { Margin = new Thickness(-6, 4, -6, -6) };
++        var grid = new UniformGrid { Margin = new Thickness(-6, 4, -6, -6) };
+         var listed = "-";
+         var sum = WidgetLook.Data("", 11);
+         var head = WidgetLook.Head("Today", sum);
+         head.Margin = new Thickness(0);
+-        Rows((head, false), (row, true));
+-        _rest = () => { foreach (var t in row.Children.OfType<TrackerTile>()) t.Rest(); };
++        Rows((head, false), (grid, true));
++        _rest = () => { foreach (var tile in grid.Children.OfType<TrackerTile>()) tile.Rest(); };
+         return now =>
+         {
+-            var kinds = Hub.Day.Shown.Take(Trackers.Front).ToList();
++            var kinds = Hub.Day.Shown.Take(6).ToList();
+             if (Trackers.Sign(kinds) is var sign && sign != listed)
+             {
+                 listed = sign;
+-                row.Children.Clear();
+-                row.ColumnDefinitions.Clear();
++                _rest();
++                grid.Children.Clear();
++                grid.Columns = Math.Clamp(kinds.Count, 1, 3);
+                 foreach (var kind in kinds)
+-                {
+-                    row.Children.Add(new TrackerTile(kind, TileSize.Widget) { Ask = TrackerDesk.Press }.At(0, row.ColumnDefinitions.Count));
+-                    row.ColumnDefinitions.Add(new ColumnDefinition());
+-                }
+-                if (kinds.Count == 0) row.Children.Add(Ui.Button("Choose what to keep track of", TrackerDesk.Choose, "Button.Ghost").With(b => b.VerticalAlignment = VerticalAlignment.Center));
++                    grid.Children.Add(new TrackerTile(kind, TileSize.Widget)
++                    {
++                        Ask = TrackerDesk.Press,
++                        Margin = new Thickness(4, 3, 4, 3)
++                    });
++                if (kinds.Count == 0) grid.Children.Add(Ui.Button("Choose what to keep track of", TrackerDesk.Choose, "Button.Ghost").With(b => b.VerticalAlignment = VerticalAlignment.Center));
+             }
+-            foreach (var tile in row.Children.OfType<TrackerTile>()) tile.Show(now);
++            foreach (var tile in grid.Children.OfType<TrackerTile>()) tile.Show(now);
+             sum.Text = DayNow.Sum(DayMath.Time(Hub.Day.Pieces(now.Date)), Across < 240 + 2 * Inset ? 0 : Hub.Day.Streak(), true);
+         };
+     }
+diff --git a/tests/WinOrbit.Tests/IslandCallAndSwipeTests.cs b/tests/WinOrbit.Tests/IslandCallAndSwipeTests.cs
+index 86a4cfb..297d001 100644
+--- a/tests/WinOrbit.Tests/IslandCallAndSwipeTests.cs
++++ b/tests/WinOrbit.Tests/IslandCallAndSwipeTests.cs
+@@ -31,6 +31,16 @@ public class IslandCallAndSwipeTests
+         Assert.False(g.Stray(31_010));                                       // never held back longer than a second
+     }
+ 
++    [Fact]
++    public void Tab_scroll_follows_the_configured_order_and_wraps()
++    {
++        List<string> tabs = ["notes", "calendar", "media"];
++        Assert.Equal("calendar", IslandWindow.TabAfter(tabs, "notes", 1));
++        Assert.Equal("notes", IslandWindow.TabAfter(tabs, "media", 1));
++        Assert.Equal("media", IslandWindow.TabAfter(tabs, "notes", -1));
++        Assert.Equal("calendar", IslandWindow.TabAfter(tabs, "notes", -5));
++    }
++
+     [Fact]
+     public void A_touchpad_turns_the_volume_by_as_much_as_a_wheel()
+     {
+diff --git a/tests/WinOrbit.Tests/MotionAndDeviceTests.cs b/tests/WinOrbit.Tests/MotionAndDeviceTests.cs
+index 4c8df6d..adb1993 100644
+--- a/tests/WinOrbit.Tests/MotionAndDeviceTests.cs
++++ b/tests/WinOrbit.Tests/MotionAndDeviceTests.cs
+@@ -590,7 +590,7 @@ public class MotionAndDeviceTests
+     [Fact]
+     public void A_key_decides_what_the_wheel_turns()
+     {
+-        Assert.Equal(WheelAim.Volume, IslandWindow.AimOf(false, false));
++        Assert.Equal(WheelAim.Tabs, IslandWindow.AimOf(false, false));
+         Assert.Equal(WheelAim.App, IslandWindow.AimOf(true, false));
+         Assert.Equal(WheelAim.Brightness, IslandWindow.AimOf(false, true));
+         Assert.Equal(WheelAim.Volume, IslandWindow.AimOf(true, true));

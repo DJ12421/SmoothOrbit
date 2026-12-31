@@ -1,0 +1,1731 @@
+diff --git a/README.md b/README.md
+index 4865380..6eca81b 100644
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,10 @@ searched with the engine you like, or with an address of your own.
+ 
+ **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
+ 
++**Ctrl+Alt+H** opens or closes Smooth Settings. Settings keeps its current page while you use the taskbar or other panels. Closing it with the shortcut or the Close button resets it to General. To change a binding, open **Settings → Shortcuts**, type a new combination in the command's field and press Enter. A blank field disables the command's shortcut. Type **Default** to restore it. A custom switcher shortcut opens the switcher until you choose a window or dismiss it.
++
++If the volume wheel direction feels reversed on your device, change **Reverse volume scrolling** on the same page. It applies to the pill, volume sliders and app icons configured for volume.
++
+ **On a touch screen** a tap is a click, a finger that rests opens the menu, and lists scroll with it and go on when they are pushed.
+ Tapping a text field calls the keyboard of Windows, and the bar and its panels move above it.
+ 
+diff --git a/crates/core/src/config.rs b/crates/core/src/config.rs
+index 7a0c139..9c119dc 100644
+--- a/crates/core/src/config.rs
++++ b/crates/core/src/config.rs
+@@ -420,6 +420,10 @@ pub struct General {
+     pub clips_key: bool,
+     /// Win+S opens our search, not that of Windows.
+     pub search_key: bool,
++    /// Global shortcut for the settings window. Empty disables it.
++    pub settings_key: String,
++    pub shortcuts: BTreeMap<String, String>,
++    pub reverse_volume_scroll: bool,
+     pub clock: Clock,
+     pub week: Week,
+     /// What months, days and years are counted by.
+@@ -1097,6 +1101,9 @@ impl Default for General {
+             media_keys: true,
+             clips_key: true,
+             search_key: true,
++            settings_key: "Ctrl+Alt+H".into(),
++            shortcuts: BTreeMap::new(),
++            reverse_volume_scroll: true,
+             clock: Clock::Auto,
+             week: Week::Auto,
+             calendar: Calendar::Gregorian,
+diff --git a/crates/platform/src/keys.rs b/crates/platform/src/keys.rs
+index 7ea14b1..be81692 100644
+--- a/crates/platform/src/keys.rs
++++ b/crates/platform/src/keys.rs
+@@ -2,6 +2,7 @@
+ //! rest of the program does, typing stays immediate.
+ use crate::Post;
+ use std::cell::RefCell;
++use std::sync::RwLock;
+ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+ use windows::Win32::Foundation::*;
+ use windows::Win32::System::SystemInformation::GetTickCount64;
+@@ -11,6 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub enum Key {
++    Settings,
++    PickWindow(bool),
+     /// The Windows key on its own.
+     Win,
+     /// Win+1…9, counted from 0; with Shift: a new window.
+@@ -45,6 +48,53 @@ pub enum Key {
+     Native(u16, bool),
+ }
+ 
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct Chord {
++    pub key: u16,
++    pub modifiers: u8,
++}
++impl Chord {
++    pub const CTRL: u8 = 1;
++    pub const ALT: u8 = 2;
++    pub const SHIFT: u8 = 4;
++    pub const WIN: u8 = 8;
++
++    pub fn modifiers(ctrl: bool, alt: bool, shift: bool, win: bool) -> u8 {
++        u8::from(ctrl) * Self::CTRL | u8::from(alt) * Self::ALT | u8::from(shift) * Self::SHIFT | u8::from(win) * Self::WIN
++    }
++}
++
++impl Key {
++    pub fn binding(self) -> u64 {
++        1 << match self {
++            Self::Win => 0,
++            Self::Search => 1,
++            Self::Quick => 2,
++            Self::System => 3,
++            Self::Notifications => 4,
++            Self::Tray => 5,
++            Self::Clips => 6,
++            Self::Sound => 7,
++            Self::Switch(_) => 8,
++            Self::SwitchApp(_) => 9,
++            Self::VolumeUp => 10,
++            Self::VolumeDown => 11,
++            Self::Mute => 12,
++            Self::Settings => 13,
++            Self::App(n, new) if n < 9 => 14 + n * 2 + usize::from(new),
++            _ => return 0,
++        }
++    }
++}
++
++pub const CUSTOM_SWITCHER_CLOSE: u64 = 1 << 62;
++
++static BINDINGS: RwLock<(u64, Vec<(Chord, Key)>)> = RwLock::new((0, Vec::new()));
++
++pub fn bindings(values: (u64, Vec<(Chord, Key)>)) {
++    *BINDINGS.write().unwrap() = values;
++}
++
+ /// Handle standalone Win while leaving Win combinations to Windows.
+ pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
+ pub static WIN: AtomicBool = AtomicBool::new(false);
+@@ -138,6 +188,8 @@ struct Verdict {
+     key: Option<Key>,
+ }
+ struct On {
++    replaced: u64,
++    custom: Option<Key>,
+     win_only: bool,
+     win: bool,
+     their_start: bool,
+@@ -156,6 +208,12 @@ struct On {
+     locked: bool,
+ }
+ 
++impl On {
++    fn original(&self, key: Key) -> bool {
++        self.replaced & key.binding() == 0
++    }
++}
++
+ /// The modifiers as Windows sees them.
+ #[derive(Clone, Copy)]
+ struct Held {
+@@ -242,7 +300,7 @@ impl Machine {
+                     if !was && !self.win {
+                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+                         (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
+-                        self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
++                        self.hidden = on.deaf && !on.their_start && on.original(Key::Win) && (on.win || on.win_only);
+                     }
+                     if self.hidden {
+                         self.win_at = now;
+@@ -254,10 +312,10 @@ impl Machine {
+                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
+                     self.used |= self.held_alt && !self.with;
+                     // In a game Ctrl or Shift is often held for the game itself.
+-                    if active && !self.used && (self.kept || !on.their_start && (on.win_only || on.win && !self.with)) {
++                    if active && !self.used && (self.kept || !on.their_start && on.original(Key::Win) && (on.win_only || on.win && !self.with)) {
+                         // Again, for those who hold Win back and give it to Windows only after the other key.
+                         out.mask = true;
+-                        if !self.kept && !self.with {
++                        if !self.kept && !self.with && on.original(Key::Win) {
+                             out.key = Some(Key::Win);
+                         }
+                     }
+@@ -292,6 +350,12 @@ impl Machine {
+             }
+             _ => {}
+         }
++        if let Some(key) = on.custom.filter(|_| !on.switching) {
++            self.kept |= self.win;
++            self.alt_kept |= self.alt && down;
++            let repeat = matches!(key, Key::VolumeUp | Key::VolumeDown);
++            return Verdict { swallow: true, mask: self.win && down && !was, key: (down && (!was || repeat)).then_some(key) };
++        }
+         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
+         let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
+         if on.volume && plain {
+@@ -301,11 +365,11 @@ impl Machine {
+                 VK_VOLUME_MUTE => Some(Key::Mute),
+                 _ => None,
+             };
+-            if let Some(k) = k {
++            if let Some(k) = k.filter(|k| on.original(*k)) {
+                 return Verdict { swallow: true, mask: false, key: (down && !(was && k == Key::Mute)).then_some(k) };
+             }
+         }
+-        if v == VK_TAB && self.alt && !self.win && on.alt_tab {
++        if v == VK_TAB && self.alt && !self.win && on.alt_tab && on.original(Key::Switch(false)) {
+             self.alt_left |= on.locked;
+             if self.alt_left {
+                 return out;
+@@ -314,7 +378,7 @@ impl Machine {
+             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
+         }
+         // Not with AltGr, which is Ctrl and Alt together: it types.
+-        if on.above_tab && self.alt && !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
++        if on.above_tab && on.original(Key::SwitchApp(false)) && self.alt && !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+             // Windows has no such key, and our switcher would not be seen.
+             if on.locked {
+                 return out;
+@@ -324,7 +388,7 @@ impl Machine {
+             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchApp(self.shift)) };
+         }
+         // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
+-        if (on.win || on.win_only) && !on.their_start && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
++        if (on.win || on.win_only) && !on.their_start && on.original(Key::Win) && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
+         }
+         if on.switching && self.alt {
+@@ -332,13 +396,13 @@ impl Machine {
+             // AltGr is Ctrl and Alt together, and types.
+             let ctrl = self.down[VK_RCONTROL.0 as usize] || self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RMENU.0 as usize];
+             // Ctrl+W closes a window here as it does a tab elsewhere.
+-            let k = if v == VK_W && ctrl { VK_DELETE } else { v };
++            let k = if v == VK_W && ctrl && on.replaced & CUSTOM_SWITCHER_CLOSE == 0 { VK_DELETE } else { v };
+             // Holding the key does not close one after the other.
+             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
+         }
+         if self.win {
+             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
++            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win && on.original(Key::Sound) {
+                 self.kept = true;
+                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+             }
+@@ -355,7 +419,7 @@ impl Machine {
+                     0x53 | 0x51 if on.search && !self.shift => Some(Key::Search),
+                     _ => None,
+                 };
+-                if let Some(k) = k {
++                if let Some(k) = k.filter(|k| on.original(*k)) {
+                     self.kept = true;
+                     // At once: under load the release of Win may get to Windows without us.
+                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+@@ -509,6 +573,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                 let injected = k.flags.contains(LLKHF_INJECTED);
+                 let mut on = On {
++                    replaced: 0,
++                    custom: None,
+                     win_only: WIN_ONLY.load(Relaxed),
+                     win: WIN.load(Relaxed),
+                     their_start: THEIR_START.load(Relaxed),
+@@ -557,7 +623,17 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+                 on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
+                 // Tried out before it matters: once Windows has seen Win it is too late.
+                 on.deaf = probe && !mask_key();
+-                let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
++                let v = STATE.with_borrow_mut(|(m, _)| {
++                    let chord = Chord { key: vk, modifiers: Chord::modifiers(h.ctrl, h.alt || m.alt, h.shift || m.shift, h.win || m.win) };
++                    let bindings = BINDINGS.read().unwrap();
++                    on.replaced = bindings.0;
++                    on.custom = bindings.1.iter().find(|(bound, _)| *bound == chord).map(|(_, key)| match key {
++                        Key::Switch(_) => Key::PickWindow(false),
++                        Key::SwitchApp(_) => Key::PickWindow(true),
++                        key => *key,
++                    });
++                    m.step(vk, down, &on, k.time, injected)
++                });
+                 if v.key == Some(Key::Native(VK_S.0, true)) {
+                     SNIP.store(GetTickCount64(), Relaxed);
+                 }
+@@ -626,7 +702,7 @@ pub fn stop() {
+ mod tests {
+     use super::*;
+     const ALL: On =
+-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
++        On { replaced: 0, custom: None, win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
+         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
+     }
+diff --git a/crates/shell/src/acts.rs b/crates/shell/src/acts.rs
+index 771859b..69d07ef 100644
+--- a/crates/shell/src/acts.rs
++++ b/crates/shell/src/acts.rs
+@@ -8,19 +8,65 @@ use crate::views::topic;
+ use crate::win;
+ use smooth_core::agents::Maker;
+ use smooth_core::config::{Island, Several, Tool, Tools};
++use smooth_core::date::{Date, DAY};
+ use smooth_core::edit::TextBox;
+ use smooth_core::i18n::tr;
+ use smooth_core::layout::Seat;
+ use smooth_core::removal::Remove;
+ use smooth_core::start::{StartPins, Tile};
+ use smooth_core::stash::StashKind;
+-use smooth_core::store::{OwnEvent, Todo};
++use smooth_core::store::Todo;
+ use smooth_core::toast::Click;
+ use smooth_core::{feeds, quickadd, rect, Rect};
+ use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+ use std::time::{Duration, Instant};
+ use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+ 
++fn dj_send(row: &serde_json::Value, extension: &str) -> bool {
++    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return false };
++    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return false };
++    let name = format!("smooth-{}-{}.{extension}", std::process::id(), now.as_nanos());
++    let path = std::path::PathBuf::from(base).join("DJCalendar").join(name);
++    smooth_core::store::write_atomic(&path, row.to_string().as_bytes()).is_ok()
++}
++
++fn event_time(seconds: i64, all_day: bool) -> String {
++    let date = Date::of(seconds).key();
++    let time = seconds.rem_euclid(DAY);
++    if all_day { date } else { format!("{date} {:02}:{:02}:{:02}", time / 3600, time / 60 % 60, time % 60) }
++}
++
++fn parse_event_time(text: &str) -> Option<(i64, bool)> {
++    let (date, time) = text.split_once(' ').unwrap_or((text, ""));
++    let day = Date::parse(date)?;
++    if !(1..=9999).contains(&day.y) || date != day.key() {
++        return None;
++    }
++    if time.is_empty() {
++        return Some((day.at(0), true));
++    }
++    let mut parts = time.split(':');
++    let hour = parts.next()?.parse::<i64>().ok().filter(|v| (0..24).contains(v))?;
++    let minute = parts.next()?.parse::<i64>().ok().filter(|v| (0..60).contains(v))?;
++    let second = match parts.next() {
++        Some(part) => part.parse::<i64>().ok().filter(|v| (0..60).contains(v))?,
++        None => 0,
++    };
++    parts.next().is_none().then_some((day.at(hour * 60 + minute) + second, false))
++}
++
++#[cfg(test)]
++#[test]
++fn calendar_edit_dates_and_times() {
++    let day = Date::new(2028, 2, 29);
++    assert_eq!(parse_event_time("2028-02-29"), Some((day.at(0), true)));
++    assert_eq!(parse_event_time("2028-02-29 00:00"), Some((day.at(0), false)));
++    let time = day.at(19 * 60 + 30) + 5;
++    assert_eq!(parse_event_time(&event_time(time, false)), Some((time, false)));
++    assert_eq!(parse_event_time("2027-02-29"), None);
++    assert_eq!(parse_event_time("2028-02-29 24:00"), None);
++}
++
+ /// Where an action was started.
+ #[derive(Clone, Copy)]
+ pub struct At {
+@@ -127,6 +173,7 @@ impl App {
+             }
+             // It must not take the keyboard from whatever the screenshot is for.
+             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
++            Act::Open(What::Settings(Page::General)) if at.slot != Slot::Settings => self.show_settings(),
+             Act::Open(w) => {
+                 let from = matches!(w, What::Windows(_)).then_some(at.from);
+                 self.open(w, Some(at.monitor), from)
+@@ -144,6 +191,7 @@ impl App {
+                 }
+             }
+             Act::Close => self.close(true),
++            Act::CloseSettings => self.close_settings(),
+             // The menu has the keyboard at the moment.
+             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
+ 
+@@ -345,7 +393,41 @@ impl App {
+                 self.timer_changed();
+             }
+ 
++            Act::EditEvent(data) => {
++                let Ok(row) = serde_json::from_str::<serde_json::Value>(&data) else { return };
++                let (Some(id), Some(rev), Some(title), Some(start), Some(end), Some(all_day)) = (
++                    row["id"].as_str(), row["rev"].as_i64(), row["title"].as_str(),
++                    row["start"].as_i64(), row["end"].as_i64(), row["all_day"].as_bool(),
++                ) else { return };
++                if !matches!(self.panel(), Some(What::Home | What::Calendar)) {
++                    self.open(What::Calendar, Some(at.monitor), None);
++                }
++                self.set_field(Some(Field::EventTitle));
++                for (f, text) in [
++                    (Field::EventTitle, title.to_owned()),
++                    (Field::EventStart, event_time(start, all_day)),
++                    (Field::EventEnd, event_time(end, all_day)),
++                ] {
++                    self.st.drafts.insert(f, TextBox::new(&text));
++                }
++                self.st.event_edit = Some(CalendarEdit { id: id.to_owned(), rev, confirm_delete: false, error: "" });
++                self.dirty |= topic::AGENDA | topic::EDIT;
++            }
++            Act::CancelEventEdit => self.close_event_edit(),
++            Act::DeleteSyncedEvent => {
++                let Some(edit) = self.st.event_edit.as_mut() else { return };
++                if edit.confirm_delete {
++                    self.queue_event_edit(serde_json::Value::Null);
++                } else {
++                    edit.confirm_delete = true;
++                    self.dirty |= topic::AGENDA;
++                }
++            }
+             Act::Join(link) => {
++                if let Some(data) = link.strip_prefix("djcalendar:") {
++                    self.act(Act::EditEvent(data.to_owned()), at);
++                    return;
++                }
+                 if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
+                     self.dismiss(0);
+                 }
+@@ -797,20 +879,18 @@ impl App {
+     fn turn_to(&mut self, id: &str, w: &[isize]) {
+         let front = w.iter().position(|h| *h == self.st.active);
+         let away = front.is_some_and(|i| wins::minimized(w[i]));
++        self.close(false);
+         match front.filter(|_| !away) {
+             Some(i) if w.len() == 1 => {
+-                self.close(false);
+                 self.poke(id, Poke::Dip);
+                 wins::minimize(w[i]);
+             }
+             Some(_) => {
+-                self.close(false);
+                 self.poke(id, Poke::Hop(STEP));
+                 // The one at the very back comes next, so clicking again goes through all of them.
+                 wins::activate(*w.last().unwrap());
+             }
+             None => {
+-                self.close(false);
+                 self.poke(id, Poke::Hop(STEP));
+                 wins::activate(w[0]);
+             }
+@@ -1002,7 +1082,29 @@ impl App {
+             a.dirty |= topic::EDIT;
+         };
+         match f {
++            Field::EventTitle | Field::EventStart | Field::EventEnd => self.save_event_edit(),
+             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
++            Field::Shortcut(index) => {
++                let rows = crate::shortcuts::bindings();
++                let Some(row) = rows.get(index) else { return };
++                let text = if text.eq_ignore_ascii_case("default") { row.default.clone() } else { text };
++                if let Err(error) = crate::shortcuts::validate(&self.st.cfg.general, row, &text) {
++                    self.say(tr("Shortcut"), tr(error));
++                    return;
++                }
++                self.set(|c| {
++                    if text.eq_ignore_ascii_case(&row.default) {
++                        c.general.shortcuts.remove(&row.id);
++                        if row.id == "settings" {
++                            c.general.settings_key.clone_from(&row.default);
++                        }
++                    } else {
++                        c.general.shortcuts.insert(row.id.clone(), text);
++                    }
++                });
++                self.st.drafts.remove(&f);
++                self.set_field(None);
++            }
+             Field::FolderName => self.set_field(None),
+             Field::Todo | Field::Agenda => {
+                 let today = self.st.today();
+@@ -1016,12 +1118,8 @@ impl App {
+                         self.todos_changed();
+                     }
+                     (_, m) => {
+-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+-                        self.events_changed();
+-                        if f == Field::Todo {
+-                            self.st.day = day;
+-                        }
+-                        self.written = Some(self.st.own.len() - 1);
++                        if !dj_send(&serde_json::json!({"create": true, "title": e.title, "start": day.at(m.unwrap_or(0)), "all_day": m.is_none()}), "request") { return; }
++                        self.st.day = day;
+                     }
+                 }
+                 clear(self);
+@@ -1084,6 +1182,40 @@ impl App {
+             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+         }
+     }
++    pub(crate) fn close_event_edit(&mut self) {
++        self.set_field(None);
++        self.st.event_edit = None;
++        self.dirty |= topic::AGENDA | topic::EDIT;
++    }
++
++    fn save_event_edit(&mut self) {
++        let title = self.st.draft(Field::EventTitle).trim();
++        let start = parse_event_time(self.st.draft(Field::EventStart).trim());
++        let end = parse_event_time(self.st.draft(Field::EventEnd).trim());
++        if let (Some((start, all_day)), Some((end, ends_all_day))) = (start, end) {
++            if end > start && all_day == ends_all_day && !title.is_empty() {
++                self.queue_event_edit(serde_json::json!({"title": title, "start": start, "end": end, "all_day": all_day}));
++                return;
++            }
++        }
++        if let Some(edit) = self.st.event_edit.as_mut() {
++            edit.error = "Check the title and dates. End must follow start.";
++            edit.confirm_delete = false;
++            self.dirty |= topic::AGENDA;
++        }
++    }
++
++    fn queue_event_edit(&mut self, value: serde_json::Value) {
++        let Some(edit) = self.st.event_edit.as_mut() else { return };
++        let delta = serde_json::json!({"id": edit.id, "base": edit.rev, "value": value});
++        if dj_send(&delta, "delta") {
++            self.close_event_edit();
++        } else {
++            edit.error = "Could not queue the change. Try again.";
++            self.dirty |= topic::AGENDA;
++        }
++    }
++
+     /// Fields that hold a setting take effect when they are left.
+     pub fn commit_field(&mut self) {
+         let Some(f) = self.st.field else { return };
+diff --git a/crates/shell/src/app.rs b/crates/shell/src/app.rs
+index e4a0142..36b25b3 100644
+--- a/crates/shell/src/app.rs
++++ b/crates/shell/src/app.rs
+@@ -57,6 +57,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
+ /// Things that happen at a time.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Tick {
++    CalendarSync,
+     Minute,
+     Second,
+     /// The next second on the clock of the bar.
+@@ -165,7 +166,21 @@ const LOOK: u64 = 6 * 60 * 60_000;
+ 
+ const CONFIG: &str = "config.toml";
+ const TODOS: &str = "todos.json";
+-const OWN: &str = "events.json";
++
++fn dj_refresh(events: &mut Vec<smooth_core::ics::Event>) {
++    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
++    let Ok(data) = std::fs::read(std::path::PathBuf::from(base).join("DJCalendar/events.json")) else { return };
++    let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(&data) else { return };
++    events.retain(|e| !e.link.as_deref().is_some_and(|s|s.starts_with("djcalendar:")));
++    for row in rows {
++        events.push(smooth_core::ics::Event {
++            title: row["title"].as_str().unwrap_or_default().to_owned(), place: String::new(),
++            start: row["start"].as_i64().unwrap_or_default(), end: row["end"].as_i64().unwrap_or_default(),
++            all_day: row["all_day"].as_bool().unwrap_or(false), link: Some(format!("djcalendar:{row}"))
++        });
++    }
++    events.sort_by_key(|e|e.start);
++}
+ const STASH: &str = "stash.json";
+ const SCREEN: &str = "screen.json";
+ const HABITS: &str = "habits.json";
+@@ -444,7 +459,7 @@ impl App {
+         let mut st = State::new(cfg, look);
+         st.user = util::user_name();
+         st.todos = store::load(&file(TODOS));
+-        st.own = store::load(&file(OWN));
++        // CalendarSync imports the legacy events file into its durable ledger.
+         st.stash = store::load_with(&file(STASH), vault::unseal);
+         st.stash.most = Some(st.cfg.feeds.remember);
+         st.screen = store::load(&file(SCREEN));
+@@ -597,7 +612,7 @@ impl App {
+         a.wallpaper();
+         a.power();
+         let now = Instant::now();
+-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
++        for t in [Tick::CalendarSync, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+             a.at(t, now);
+         }
+         a.look_at_keyboard();
+@@ -895,6 +910,12 @@ impl App {
+     fn tick(&mut self, t: Tick) {
+         match t {
+             Tick::StartGroup => self.arm_start_group(),
++            Tick::CalendarSync => {
++                let previous = self.st.events.clone();
++                dj_refresh(&mut self.st.events);
++                if previous != self.st.events { self.dirty |= topic::AGENDA; }
++                self.after(Tick::CalendarSync, 2000);
++            }
+             Tick::Minute => {
+                 let was = std::mem::replace(&mut self.st.now, util::local_now());
+                 let was_day = was.div_euclid(86_400);
+@@ -1147,7 +1168,7 @@ impl App {
+             Tick::Rooms => self.rooms.follow(),
+             Tick::Drives => self.look_for_drives(),
+             Tick::Trim => {
+-                if self.shown.panel.is_none() {
++                if self.panel().is_none() {
+                     self.thin_out();
+                     self.gfx.trim();
+                     util::give_back();
+@@ -1321,7 +1342,7 @@ impl App {
+                 self.save_now();
+             }
+             Ev::Call(Call::Quit) => self.quit(),
+-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
++            Ev::Call(Call::Show) => self.show_settings(),
+             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
+             Ev::Drag(h, load, at) => self.dragged(h, load, at),
+             Ev::Ask(h, n, a) => self.asked(h, n, a),
+@@ -1868,6 +1889,7 @@ impl App {
+             }
+             Msg::Events(_, v) => {
+                 st.events = v;
++                dj_refresh(&mut st.events);
+                 self.dirty |= topic::AGENDA;
+             }
+             Msg::Github(_, v) => {
+@@ -2071,6 +2093,11 @@ impl App {
+         }
+         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
+         self.st.main = self.st.monitor;
++        if let Some(settings) = &mut self.shown.settings {
++            if !self.screens.iter().any(|s| s.m.id == settings.monitor) {
++                settings.monitor = self.st.monitor;
++            }
++        }
+         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
+         // The one that told may be gone.
+         self.st.told_on = None;
+@@ -2113,7 +2140,8 @@ impl App {
+     }
+     pub fn start_over(&mut self) {
+         self.end_peek();
+-        (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
++        let settings = self.shown.settings.take();
++        (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown { settings, ..Shown::default() }, None, None, None, None, None);
+         self.st.keys = None;
+         self.grab = crate::input::Grab::None;
+         self.st.pin_drag = None;
+@@ -2260,7 +2288,10 @@ impl App {
+         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+         let locks = self.st.cfg.pill.changes;
+         keys::LOCKS.store(on && locks, Relaxed);
+-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
++        let bindings = if !self.run.trial && !self.run.hands_off { crate::shortcuts::global(g) } else { (0, Vec::new()) };
++        let custom = !bindings.1.is_empty();
++        keys::bindings(bindings);
++        if win_only || alt_tab || custom || on && (g.win_key || g.media_keys || clips || locks) {
+             keys::start(self.link.post(Msg::Key));
+         } else {
+             keys::stop();
+@@ -2533,10 +2564,6 @@ impl App {
+         if self.game || changed || moved {
+             self.leave_to_game();
+         }
+-        // The settings stay open next to other windows, but not on top of a video.
+-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
+-            self.close(false);
+-        }
+         self.aside();
+     }
+     /// Show as much of the bar on each screen as is wanted there.
+@@ -2568,7 +2595,7 @@ impl App {
+                 away,
+                 revealed: self.revealed == Some(id),
+                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
+-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
++                middle: panel == Some(true) || self.shown.settings.as_ref().is_some_and(|p| p.monitor == id) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                 news: pointed || shot || self.news(id, full),
+             });
+             if s.side != side {
+@@ -2653,8 +2680,13 @@ impl App {
+     // Panels.
+ 
+     pub fn panel(&self) -> Option<&What> {
+-        self.shown.panel.as_ref().map(|p| &p.what)
++        self.shown.panel.as_ref().or(self.shown.settings.as_ref()).map(|p| &p.what)
++    }
++
++    pub fn settings_has_input(&self) -> bool {
++        self.shown.settings.is_some() && (self.shown.settings_active || self.shown.panel.is_none())
+     }
++
+     /// The screen to open something on when nobody said which.
+     pub fn here(&self) -> isize {
+         let (x, y) = util::cursor();
+@@ -2669,8 +2701,76 @@ impl App {
+         self.screens.iter().find(|s| s.m.id == id)
+     }
+ 
++    pub fn show_settings(&mut self) {
++        let (page, monitor) = match self.shown.settings.as_ref() {
++            Some(Panel { what: What::Settings(page), monitor, .. }) => (*page, Some(*monitor)),
++            _ => (Page::General, None),
++        };
++        self.open_settings(page, monitor);
++    }
++
++    pub fn toggle_settings(&mut self) {
++        if self.shown.settings.is_some() {
++            self.close_settings();
++        } else {
++            self.show_settings();
++        }
++    }
++
++    fn open_settings(&mut self, page: Page, monitor: Option<isize>) {
++        if matches!(self.shown.panel.as_ref(), Some(Panel { what: What::Switcher, .. })) {
++            self.close(false);
++        }
++        self.clear_tray_menu();
++        self.close_menu();
++        self.set_field(None);
++        self.show_focus(None);
++        let monitor = monitor.or_else(|| self.shown.settings.as_ref().map(|p| p.monitor))
++            .filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.here());
++        let what = What::Settings(page);
++        if self.shown.settings.as_ref().is_none_or(|p| p.what != what) {
++            self.prepare(&what);
++        }
++        self.shown.settings = Some(Panel { what, monitor, from: Rect::default() });
++        self.shown.settings_active = true;
++        self.st.monitor = monitor;
++        self.dirty |= topic::VIEW;
++        self.leave_to_game();
++        if !self.run.hands_off {
++            if let Some(input) = self.screen(monitor).map(|s| s.input) {
++                let front = wins::foreground();
++                if front != input {
++                    if !self.screens.iter().any(|s| s.input == front) {
++                        self.before = front;
++                    }
++                    win::focus(input);
++                }
++            }
++        }
++    }
++
++    pub fn close_settings(&mut self) {
++        if self.shown.settings.is_none() { return; }
++        let had_input = self.settings_has_input();
++        self.shown.settings = None;
++        self.shown.settings_active = false;
++        if had_input {
++            self.set_field(None);
++            self.show_focus(None);
++            if self.shown.panel.is_none() && self.shown.menu.is_none() {
++                self.hand_back();
++            }
++        }
++        self.dirty |= topic::VIEW;
++        self.leave_to_game();
++    }
++
+     /// Open a panel. `from`: what it belongs to; found out when not given.
+     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
++        if let What::Settings(page) = what {
++            self.open_settings(page, monitor);
++            return;
++        }
+         if matches!(self.grab, crate::input::Grab::Start { .. }) {
+             win::capture(None);
+             self.let_go();
+@@ -2706,6 +2806,7 @@ impl App {
+         });
+         let fresh = self.panel() != Some(&what);
+         let was = std::mem::take(&mut self.soft);
++        self.shown.settings_active = false;
+         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+         self.cover();
+         // Before the keyboard: a hidden window cannot have it.
+@@ -2721,8 +2822,7 @@ impl App {
+             }
+             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
+         }
+-        // Choosing the page that is there already ends a search for a setting.
+-        if fresh || was || matches!(what, What::Settings(_)) {
++        if fresh || was {
+             self.prepare(&what);
+         }
+         self.dirty |= topic::VIEW;
+@@ -2858,6 +2958,7 @@ impl App {
+         self.close_menu();
+         self.shown.tip = None;
+         let Some(p) = self.shown.panel.take() else { return };
++        self.shown.settings_active = false;
+         self.cover();
+         match p.what {
+             What::Switcher => self.clear_switch(),
+@@ -2896,7 +2997,8 @@ impl App {
+     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
+     fn leave_to_game(&self) {
+         for s in &self.screens {
+-            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
++            let called = self.shown.settings.as_ref().is_some_and(|p| p.monitor == s.m.id)
++                || !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
+             s.vanish(self.game && !called && taken(&self.covered, s.m.id));
+         }
+     }
+@@ -3331,7 +3433,7 @@ impl App {
+         if looking || self.quiet() {
+             return;
+         }
+-        let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
++        let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ﾂｷ ");
+         self.say(&a.title, &body);
+         if let Some(t) = &mut self.st.toast {
+             (t.note.app, t.note.aumid, t.to) = (by.name().into(), app, To::Thread(a.id));
+@@ -3363,7 +3465,7 @@ impl App {
+             let _ = store::save(&crate::update::memory_file(), &self.memory);
+         }
+         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
+-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
++        // Custom builds are updated from the CalendarSync checkout.
+         // By then the old copy has seen that this one is well.
+         self.after(Tick::Clean, 40_000);
+         let own = own.to_string();
+@@ -3524,7 +3626,7 @@ impl App {
+         if g(&was) != g(&now) {
+             self.take_over();
+             self.look_around();
+-        } else if was.pill.changes != now.pill.changes {
++        } else if was.pill.changes != now.pill.changes || was.general.shortcuts != now.general.shortcuts || was.general.settings_key != now.general.settings_key {
+             self.take_keys();
+         }
+         if !now.alerts.shots || !now.feeds.clipboard {
+@@ -3660,9 +3762,7 @@ impl App {
+         if u.todos {
+             ok &= to.save(file(TODOS), &st.todos).is_ok();
+         }
+-        if u.own {
+-            ok &= to.save(file(OWN), &st.own).is_ok();
+-        }
++        // The legacy events file remains available to the stock application.
+         if u.stash {
+             ok &= serde_json::to_vec(&st.stash).is_ok_and(|b| to.write(file(STASH), b, vault::seal).is_ok());
+         }
+@@ -3684,7 +3784,6 @@ impl App {
+         match path.file_name().and_then(|n| n.to_str()) {
+             Some(CONFIG) => u.config = true,
+             Some(TODOS) => u.todos = true,
+-            Some(OWN) => u.own = true,
+             Some(STASH) => u.stash = true,
+             Some(SCREEN) => u.screen = true,
+             Some(HABITS) => u.habits = true,
+diff --git a/crates/shell/src/clips.rs b/crates/shell/src/clips.rs
+index 3d73615..e0b674c 100644
+--- a/crates/shell/src/clips.rs
++++ b/crates/shell/src/clips.rs
+@@ -245,6 +245,21 @@ impl App {
+         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+             return false;
+         }
++        let config = &self.st.cfg.general;
++        let modifiers = keys::Chord::modifiers(ctrl, win::held(VK_MENU), win::held(VK_SHIFT), win::held(VK_LWIN) || win::held(VK_RWIN));
++        let original = k;
++        let (k, ctrl) = [
++            ("clip-paste", VK_RETURN, false),
++            ("clip-copy", VK_RETURN, true),
++            ("clip-pin", VK_P, true),
++            ("clip-preview", VK_SPACE, false),
++            ("clip-delete", VK_DELETE, false),
++            ("clip-sort", VK_TAB, true),
++        ]
++        .into_iter()
++        .find(|(id, _, _)| crate::shortcuts::local(config, id, k.0, modifiers))
++        .map_or((k, ctrl), |(_, key, control)| (key, control));
++        let allowed = |id| !config.shortcuts.contains_key(id) || crate::shortcuts::local(config, id, original.0, modifiers);
+         let (n, at) = (self.st.clips.len(), self.st.selected);
+         let grid = self.st.sort == Sort::Pictures;
+         let row = if grid { clips::COLS } else { 1 };
+@@ -261,7 +276,8 @@ impl App {
+             VK_NEXT => (at + row * clips::PAGE).min(last),
+             VK_HOME if ctrl => 0,
+             VK_END if ctrl => last,
+-            VK_TAB if ctrl => {
++            VK_TAB if ctrl && allowed("clip-sort") => {
++                self.key_used = k != original;
+                 let i = Sort::ALL.iter().position(|s| *s == self.st.sort).unwrap_or(0);
+                 self.sort_clips(Sort::ALL[(i + 1) % Sort::ALL.len()]);
+                 return true;
+@@ -270,17 +286,17 @@ impl App {
+                 let Some(id) = on else { return false };
+                 let text = self.st.drafts.get(&Field::Clips);
+                 let act = match k {
+-                    VK_RETURN if ctrl => Act::StashCopy(id),
+-                    VK_RETURN => Act::Paste(id),
+-                    VK_P if ctrl => Act::StashPin(id),
+-                    VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
++                    VK_RETURN if ctrl && allowed("clip-copy") => Act::StashCopy(id),
++                    VK_RETURN if !ctrl && allowed("clip-paste") => Act::Paste(id),
++                    VK_P if ctrl && allowed("clip-pin") => Act::StashPin(id),
++                    VK_SPACE if !ctrl && allowed("clip-preview") && self.st.draft(Field::Clips).is_empty() => Act::Peek,
+                     // These belong to the text of the search as long as they can do something there.
+-                    VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
+-                    VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
++                    VK_C if ctrl && allowed("clip-copy") && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
++                    VK_DELETE if allowed("clip-delete") && text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
+                     _ => return false,
+                 };
+                 // Not also a character for the search.
+-                self.key_used = k == VK_SPACE;
++                self.key_used = k == VK_SPACE || k != original;
+                 self.act(act, self.keyboard());
+                 return true;
+             }
+diff --git a/crates/shell/src/input.rs b/crates/shell/src/input.rs
+index 8cf3f29..d706d41 100644
+--- a/crates/shell/src/input.rs
++++ b/crates/shell/src/input.rs
+@@ -689,17 +689,22 @@ impl App {
+             }
+             return;
+         };
++        if button == Button::Left && slot != Slot::Menu && self.shown.settings_active != (slot == Slot::Settings) {
++            self.set_field(None);
++            self.show_focus(None);
++            self.shown.settings_active = slot == Slot::Settings;
++        }
+         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
+             win::capture(Some(h));
+             self.grab = Grab::Scroll(slot, d);
+             return self.scroll_to(n, slot, y - d);
+         }
+         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
++            if slot == Slot::Settings && button == Button::Left {
+                 self.resume_tray_input(h);
+                 self.set_field(None);
+                 if wins::foreground() != h {
+-                    self.keep_open(h);
++                    self.focus_input(h);
+                 }
+                 win::capture(Some(h));
+                 self.grab = Grab::Sheet((x, y), self.st.settings_at);
+@@ -730,8 +735,8 @@ impl App {
+             self.keep_open(h);
+         }
+         // Back from another window to one of ours that stayed open.
+-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+-            self.keep_open(h);
++        if (slot == Slot::Settings || slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_)))) && wins::foreground() != h {
++            self.focus_input(h);
+         }
+         win::capture(Some(h));
+         self.grab = match (&spot.act, button) {
+@@ -1115,7 +1120,8 @@ impl App {
+         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
+         if let Some(Act::Slide(s)) = over {
+             if let Some(v) = self.stands(&s) {
+-                self.turned += turn.delta;
++                let reverse = self.st.cfg.general.reverse_volume_scroll && matches!(s, Slide::Volume | Slide::App(_));
++                self.turned += if reverse { -turn.delta } else { turn.delta };
+                 let steps = self.turned / 60;
+                 if steps != 0 {
+                     self.turned -= steps * 60;
+@@ -1143,7 +1149,8 @@ impl App {
+         }
+         if matches!(island, Some(Island::Pill | Island::Status)) {
+             // Fine wheels send many small steps.
+-            self.turned += turn.delta;
++            let reverse = !keyboard && self.st.cfg.general.reverse_volume_scroll;
++            self.turned += if reverse { -turn.delta } else { turn.delta };
+             if keyboard {
+                 let steps = self.turned / 120;
+                 if steps != 0 {
+@@ -1186,7 +1193,8 @@ impl App {
+     /// The wheel over an app of the bar.
+     fn wheel_over(&mut self, id: String, monitor: isize, delta: i32) {
+         let notch = if self.st.cfg.bar.wheel == Wheel::Windows { 120 } else { 60 };
+-        self.turned += delta;
++        let reverse = self.st.cfg.bar.wheel == Wheel::Volume && self.st.cfg.general.reverse_volume_scroll;
++        self.turned += if reverse { -delta } else { delta };
+         let steps = self.turned / notch;
+         self.turned -= steps * notch;
+         let all = self.windows_of(&id, monitor);
+@@ -1260,6 +1268,9 @@ impl App {
+ 
+     /// The field that has the caret when nothing else does.
+     fn home_field(&self) -> Option<Field> {
++        if self.settings_has_input() && self.shown.menu.is_none() {
++            return Some(Field::Find);
++        }
+         match self.panel()? {
+             What::Start if self.st.start_folder.is_some() => None,
+             What::Start => Some(Field::Search),
+@@ -1291,7 +1302,13 @@ impl App {
+         self.commit_field();
+         self.st.field = f;
+         if let Some(f) = f {
+-            self.st.drafts.entry(f).or_default();
++            if let Field::Shortcut(index) = f {
++                if let Some(row) = crate::shortcuts::bindings().get(index) {
++                    self.st.drafts.insert(f, TextBox::new(row.value(&self.st.cfg.general)));
++                }
++            } else {
++                self.st.drafts.entry(f).or_default();
++            }
+         } else if let Some(h) = self.keyboard.take() {
+             let _ = win::keyboard(h, false);
+             self.make_room(h, None);
+@@ -1439,15 +1456,51 @@ impl App {
+             return;
+         }
+         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
++        if self.panel().is_none() && self.shown.menu.is_none() {
+             return;
+         }
+         let menu = self.shown.menu.is_some();
+         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
+         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
++        let config = &self.st.cfg.general;
++        let modifiers = keys::Chord::modifiers(ctrl, win::held(VK_MENU), shift, win::held(VK_LWIN) || win::held(VK_RWIN));
++        if self.panel() == Some(&What::Switcher) {
++            return self.switch_key(k);
++        }
++        let close = config.shortcuts.contains_key("close");
++        let context_menu = if config.shortcuts.contains_key("menu") {
++            crate::shortcuts::local(config, "menu", k.0, modifiers)
++        } else {
++            k == VK_APPS || k == VK_F10 && shift
++        };
++        if context_menu && !menu {
++            self.key_used = true;
++            return self.press_focus(true);
++        }
++        let admin = if config.shortcuts.contains_key("admin") {
++            crate::shortcuts::local(config, "admin", k.0, modifiers)
++        } else {
++            k == VK_RETURN && ctrl
++        };
++        let k = if crate::shortcuts::local(config, "close", k.0, modifiers) {
++            self.key_used = true;
++            VK_ESCAPE
++        } else if searching && admin {
++            self.key_used = true;
++            VK_RETURN
++        } else {
++            k
++        };
++        if k == VK_ESCAPE && close && !self.key_used {
++            return;
++        }
+         match k {
+             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
+             VK_ESCAPE if menu => return self.leave_menu(),
++            VK_ESCAPE if self.settings_has_input() && self.st.draft(Field::Find).is_empty() => return self.close_settings(),
++            VK_ESCAPE if self.st.event_edit.is_some() && matches!(self.panel(), Some(What::Home | What::Calendar)) => {
++                return self.close_event_edit();
++            }
+             VK_ESCAPE if self.st.start_folder.is_some() => {
+                 if self.st.field == Some(Field::FolderName) {
+                     self.st.drafts.remove(&Field::FolderName);
+@@ -1490,7 +1543,7 @@ impl App {
+                     let hit = self.st.results.get(self.st.selected).cloned();
+                     if let Some(h) = hit {
+                         self.chose(&h);
+-                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
++                        let admin = h.more.iter().find(|m| admin && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
+                         self.act(admin.unwrap_or(h.act), self.keyboard());
+                     }
+                 } else if let Some(f) = self.st.field {
+@@ -1505,7 +1558,6 @@ impl App {
+                 self.key_used = true;
+                 return self.press_focus(false);
+             }
+-            VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
+             _ => {}
+         }
+         if let (Some(f), None) = (self.st.field, self.focus) {
+@@ -1588,6 +1640,11 @@ impl App {
+     }
+     /// The surface that has the keyboard.
+     pub fn front(&self) -> Option<(usize, Slot)> {
++        if self.shown.menu.is_none() && self.settings_has_input() {
++            let settings = self.shown.settings.as_ref()?;
++            let n = self.screens.iter().position(|s| s.m.id == settings.monitor)?;
++            return self.screens[n].surface(Slot::Settings).map(|_| (n, Slot::Settings));
++        }
+         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+@@ -1787,6 +1844,20 @@ impl App {
+         };
+         match k {
+             Key::Language => self.look_at_keyboard(),
++            Key::Settings => self.toggle_settings(),
++            Key::PickWindow(same_app) => {
++                if self.panel() == Some(&What::Switcher) {
++                    self.choose(1);
++                } else {
++                    self.begin_switch(false, same_app);
++                    if !self.switch_all.is_empty() {
++                        self.open(What::Switcher, Some(self.switch_on), None);
++                        if let Some(screen) = self.screen(self.switch_on) {
++                            win::focus(screen.input);
++                        }
++                    }
++                }
++            }
+             Key::Win => toggle(self, What::Start, true),
+             Key::System => {
+                 let here = self.here();
+@@ -1965,6 +2036,20 @@ impl App {
+     }
+     fn switch_key(&mut self, k: VIRTUAL_KEY) {
+         let filter = !self.st.draft(Field::Filter).is_empty();
++        let config = &self.st.cfg.general;
++        let ctrl = win::held(VK_CONTROL);
++        let alt = win::held(VK_MENU) && !keys::SWITCHING.load(Relaxed);
++        let modifiers = keys::Chord::modifiers(ctrl, alt, win::held(VK_SHIFT), win::held(VK_LWIN) || win::held(VK_RWIN));
++        let k = if crate::shortcuts::local(config, "close", k.0, modifiers) {
++            VK_ESCAPE
++        } else if k == VK_ESCAPE && config.shortcuts.contains_key("close") {
++            return;
++        } else if crate::shortcuts::local(config, "close-window", k.0, modifiers)
++            || k == VK_W && ctrl && !config.shortcuts.contains_key("close-window") {
++            VK_DELETE
++        } else {
++            k
++        };
+         match self.ahead(k) {
+             VK_ESCAPE => return self.end_switch(true),
+             VK_LEFT => return self.choose(-1),
+@@ -2034,6 +2119,10 @@ impl App {
+     fn keep_open(&mut self, h: isize) {
+         self.soft = false;
+         self.cancel(Tick::Unhover);
++        self.focus_input(h);
++    }
++
++    fn focus_input(&mut self, h: isize) {
+         if !self.run.hands_off {
+             let front = wins::foreground();
+             if !self.screens.iter().any(|s| s.input == front) {
+@@ -2287,6 +2376,9 @@ impl App {
+         }
+         let Some(n) = self.index(h) else { return };
+         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
++        if slot != Slot::Menu && matches!(&what, Ask::Focus | Ask::Text(_)) {
++            self.shown.settings_active = slot == Slot::Settings;
++        }
+         match (what, &s.act) {
+             (Ask::Focus, _) => self.focus_on(n, slot, place),
+             (Ask::Value(v), Act::Slide(x)) => {
+diff --git a/crates/shell/src/main.rs b/crates/shell/src/main.rs
+index e8ee0ed..a566e5e 100644
+--- a/crates/shell/src/main.rs
++++ b/crates/shell/src/main.rs
+@@ -14,6 +14,7 @@ mod overlay;
+ mod pick;
+ mod render;
+ mod search;
++mod shortcuts;
+ mod start;
+ mod state;
+ mod surface;
+diff --git a/crates/shell/src/overlay.rs b/crates/shell/src/overlay.rs
+index c4e9e15..fec123f 100644
+--- a/crates/shell/src/overlay.rs
++++ b/crates/shell/src/overlay.rs
+@@ -181,6 +181,8 @@ impl Side {
+ #[derive(Default, Clone)]
+ pub struct Shown {
+     pub panel: Option<Panel>,
++    pub settings: Option<Panel>,
++    pub settings_active: bool,
+     pub menu: Option<Panel>,
+     pub tip: Option<Panel>,
+     /// The colour preview outlives hover and the bar itself.
+@@ -196,6 +198,7 @@ pub enum Slot {
+     Menu,
+     Note,
+     Sheet,
++    Settings,
+     Pop,
+     Bar(Island),
+ }
+@@ -248,6 +251,7 @@ pub struct Overlay {
+     carriers: Vec<(Island, Carrier)>,
+     pop: Option<Surface>,
+     sheet: Option<Surface>,
++    settings: Option<Surface>,
+     menu: Option<Surface>,
+     note: Option<Surface>,
+     tip: Option<Surface>,
+@@ -340,6 +344,7 @@ impl Overlay {
+             carriers: vec![],
+             pop: None,
+             sheet: None,
++            settings: None,
+             menu: None,
+             note: None,
+             tip: None,
+@@ -435,7 +440,7 @@ impl Overlay {
+         self.feel(st)?;
+         let mut done = Ok(());
+         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
++        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+             // As in `refresh`, one that fails does not keep the others from it.
+             done = done.and(s.redo(&cx, &self.style));
+         }
+@@ -581,6 +586,7 @@ impl Overlay {
+     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+         let sh = self.gfx.shared.clone();
+         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
++        let settings = mine(&shown.settings);
+         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
+         // On a screen where its island is left out, a panel floats.
+@@ -724,7 +730,7 @@ impl Overlay {
+         }
+         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+ 
+-        // What floats: at most one popover, one sheet, one menu, one tooltip.
++        // Settings has its own surface alongside the temporary panels.
+         let floating =
+             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
+         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+@@ -748,6 +754,7 @@ impl Overlay {
+         let popover = floating(&panel, false);
+         let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
+         let slots = [
++            (&mut self.settings, settings, (0.5, 0.5)),
+             (&mut self.pop, popover, grows),
+             (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
+             // It opens to where one reads on.
+@@ -791,7 +798,7 @@ impl Overlay {
+                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                         // A notification must not cover what somebody has opened.
+                         let all = self.panels.Children()?;
+-                        if p.what == What::Note {
++                        if matches!(p.what, What::Note | What::Settings(_)) {
+                             all.InsertAtBottom(&s.glass.root)?
+                         } else {
+                             all.InsertAtTop(&s.glass.root)?
+@@ -845,7 +852,7 @@ impl Overlay {
+ 
+     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
+     pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
+-        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
++        let Some(s) = self.settings.as_mut() else { return by };
+         let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
+         if r != s.rect {
+             let what = s.what.clone();
+@@ -956,7 +963,7 @@ impl Overlay {
+     }
+     /// After the screen was off: nothing may be left halfway.
+     pub fn settle(&self) {
+-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
++        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+             let _ = s.glass.settle();
+         }
+     }
+@@ -1028,7 +1035,7 @@ impl Overlay {
+             let r = px(r, k);
+             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
+         }
+-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
++        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.note, &self.menu].into_iter().flatten()) {
+             let r = px(s.rect, k);
+             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
+         }
+@@ -1072,7 +1079,7 @@ impl Overlay {
+                 out.push(Slot::Bar(*i));
+             }
+         }
+-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
++        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Settings, &mut self.settings), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
+             if let Some(s) = s {
+                 if std::mem::take(&mut s.swapped) {
+                     out.push(slot);
+@@ -1089,6 +1096,7 @@ impl Overlay {
+             Slot::Menu => self.menu.as_ref(),
+             Slot::Note => self.note.as_ref(),
+             Slot::Sheet => self.sheet.as_ref(),
++            Slot::Settings => self.settings.as_ref(),
+             Slot::Pop => self.pop.as_ref(),
+             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
+         }
+@@ -1100,6 +1108,7 @@ impl Overlay {
+             Slot::Menu => self.menu.as_mut(),
+             Slot::Note => self.note.as_mut(),
+             Slot::Sheet => self.sheet.as_mut(),
++            Slot::Settings => self.settings.as_mut(),
+             Slot::Pop => self.pop.as_mut(),
+             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
+         }?;
+@@ -1108,7 +1117,7 @@ impl Overlay {
+     /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
+     pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
+         // Open panels are not the bar, even where they lie on it.
+-        let panels = [&self.menu, &self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_))));
++        let panels = [&self.menu, &self.sheet, &self.pop, &self.settings].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_))));
+         if let Some(s) = panels.into_iter().find(|s| s.rect.contains(x, y)) {
+             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
+             return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
+@@ -1131,10 +1140,12 @@ impl Overlay {
+     }
+     /// What is at a point, from the top layer down.
+     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
++        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+         // An open panel covers its neighbours.
+         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
+-        slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
++        slots.extend(open.into_iter().map(|b| Slot::Bar(b.0)));
++        slots.extend([Slot::Settings, Slot::Note]);
++        slots.extend(rest.into_iter().map(|b| Slot::Bar(b.0)));
+         slots.into_iter().find_map(|s| {
+             let f = self.surface(s)?;
+             let below = || {
+@@ -1411,7 +1422,7 @@ impl Overlay {
+     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
+     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
+     fn fit(&mut self, now: Instant) -> Option<Instant> {
+-        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
++        let open = [&self.pop, &self.sheet, &self.settings, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
+             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
+             || !self.leaving.is_empty()
+             || !self.fading_drags.is_empty()
+@@ -1444,7 +1455,7 @@ impl Overlay {
+                 next = Some(next.map_or(t, |n| n.min(t)));
+             }
+         };
+-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
++        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.settings, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+             soon(s.tick(now));
+         }
+         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
+diff --git a/crates/shell/src/state.rs b/crates/shell/src/state.rs
+index 3bfa57a..02e7878 100644
+--- a/crates/shell/src/state.rs
++++ b/crates/shell/src/state.rs
+@@ -168,6 +168,9 @@ pub enum Field {
+     FolderName,
+     Todo,
+     Agenda,
++    EventTitle,
++    EventStart,
++    EventEnd,
+     Timer,
+     WifiPassword,
+     Town,
+@@ -185,6 +188,7 @@ pub enum Field {
+     Clips,
+     /// The search in the settings.
+     Find,
++    Shortcut(usize),
+ }
+ 
+ #[derive(Clone, Debug, PartialEq)]
+@@ -237,10 +241,14 @@ impl Act {
+ /// What happens when something is clicked.
+ #[derive(Clone)]
+ pub enum Act {
++    EditEvent(String),
++    CancelEventEdit,
++    DeleteSyncedEvent,
+     None,
+     Open(What),
+     Toggle(What),
+     Close,
++    CloseSettings,
+     App(String),
+     /// Go to that second of the song.
+     Seek(f64),
+@@ -597,6 +605,13 @@ impl TrayDrag {
+     }
+ }
+ 
++pub struct CalendarEdit {
++    pub id: String,
++    pub rev: i64,
++    pub confirm_delete: bool,
++    pub error: &'static str,
++}
++
+ pub struct State {
+     pub cfg: Config,
+     pub look: os::util::SystemLook,
+@@ -747,6 +762,7 @@ pub struct State {
+     pub day: Date,
+     pub month: bool,
+     pub drafts: BTreeMap<Field, TextBox>,
++    pub event_edit: Option<CalendarEdit>,
+     pub field: Option<Field>,
+     pub results: Vec<Hit>,
+     pub start_folder: Option<u32>,
+@@ -944,6 +960,7 @@ impl State {
+             day: Date::of(now),
+             month: false,
+             drafts: Default::default(),
++            event_edit: None,
+             field: None,
+             results: vec![],
+             start_folder: None,
+diff --git a/crates/shell/src/uia.rs b/crates/shell/src/uia.rs
+index 63ae7d5..e98b109 100644
+--- a/crates/shell/src/uia.rs
++++ b/crates/shell/src/uia.rs
+@@ -79,6 +79,7 @@ fn surface_no(s: Slot) -> usize {
+     match s {
+         Slot::Menu => 1,
+         Slot::Sheet => 2,
++        Slot::Settings => 127,
+         Slot::Pop => 3,
+         Slot::Note => 4,
+         Slot::Bar(i) => 5 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+@@ -98,6 +99,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
+         2 => Slot::Sheet,
+         3 => Slot::Pop,
+         4 => Slot::Note,
++        127 => Slot::Settings,
+         n => Slot::Bar(*Island::ALL.get(n.checked_sub(5)?)?),
+     };
+     let n = id & 0x3ffff;
+@@ -113,7 +115,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
+ pub fn publish(a: &App) {
+     let all = a.screens.iter().map(|s| {
+         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
+-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
++        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Settings].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+         for slot in slots {
+             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
+             let group = surface_no(slot) << 20 | GROUP;
+@@ -469,7 +471,7 @@ mod tests {
+     use super::*;
+     #[test]
+     fn numbers_lead_back_to_places() {
+-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
++        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note, Slot::Settings].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+         for s in slots {
+             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Day(0), Place::Day(12)] {
+                 assert_eq!(decode(encode(s, p)), Some((s, p)));
+diff --git a/crates/shell/src/views/home.rs b/crates/shell/src/views/home.rs
+index d4e917d..54632f6 100644
+--- a/crates/shell/src/views/home.rs
++++ b/crates/shell/src/views/home.rs
+@@ -18,6 +18,7 @@ const SHORT: f32 = 120.0;
+ /// A row in the list of the day, and how many of them show at once.
+ const EVENT: f32 = 40.0;
+ const EVENTS: usize = 4;
++const EDIT_EVENT_HEIGHT: f32 = 182.0;
+ 
+ fn tabs(st: &State) -> Vec<Tab> {
+     let h = &st.cfg.home;
+@@ -66,7 +67,9 @@ impl Parts {
+             y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
+         }
+         if st.cfg.home.calendar {
+-            y += 34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
++            y += if st.event_edit.is_some() { EDIT_EVENT_HEIGHT } else {
++                34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0
++            } + PAD - 4.0;
+         }
+         y
+     }
+@@ -76,7 +79,7 @@ impl Parts {
+ fn parts(st: &State, ctx: Ctx) -> Parts {
+     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
+     let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+-    if h.calendar && st.month {
++    if h.calendar && (st.month || st.event_edit.is_some()) {
+         // As for the longest month, so that nothing comes and goes from one to the next.
+         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
+         for leave in leaving {
+@@ -223,7 +226,7 @@ fn month_events(st: &State, ctx: Ctx) -> (usize, f32) {
+     (n, rest + n as f32 * EVENT)
+ }
+ pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
+-    (384.0, month_events(st, ctx).1)
++    (384.0, if st.event_edit.is_some() { EDIT_EVENT_HEIGHT + 2.0 * PAD } else { month_events(st, ctx).1 })
+ }
+ /// The month on its own, for the clock.
+ pub fn month(ui: &mut Ui) {
+@@ -580,6 +583,29 @@ pub fn body(ui: &mut Ui) {
+ 
+ /// `fixed`: so many weeks of the whole month, whatever is chosen for the panel of the pill.
+ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
++    if let Some(edit) = &ui.st.event_edit {
++        let c = ui.c;
++        ui.text(tr("Edit calendar event"), a.cut_top(24.0), 15.0, 600, c.text);
++        ui.text(tr("Title"), a.cut_top(16.0), 12.0, 400, c.dim);
++        ui.field(a.cut_top(34.0), Field::EventTitle, tr("Title"), None, 13.0);
++        a.cut_top(5.0);
++        let labels = a.cut_top(17.0).columns(2, 8.0);
++        ui.text(tr("Start (IST)"), labels[0], 12.0, 400, c.dim);
++        ui.text(tr("End (IST)"), labels[1], 12.0, 400, c.dim);
++        let fields = a.cut_top(34.0).columns(2, 8.0);
++        ui.field(fields[0], Field::EventStart, "YYYY-MM-DD HH:MM", None, 13.0);
++        ui.field(fields[1], Field::EventEnd, "YYYY-MM-DD HH:MM", None, 13.0);
++        let help = if !edit.error.is_empty() { edit.error } else if edit.confirm_delete {
++            "Delete this event from the synced calendars?"
++        } else { "All-day events use dates with an exclusive end." };
++        ui.text(tr(help), a.cut_top(22.0), 11.5, 400, c.dim);
++        let mut buttons = a.cut_top(30.0);
++        ui.button(buttons.cut_right(76.0), None, tr("Save"), Kind::Primary, Act::Submit(Field::EventTitle));
++        ui.button(buttons.cut_right(76.0), None, tr("Cancel"), Kind::Quiet, Act::CancelEventEdit);
++        ui.button(buttons.cut_left(116.0), None, if edit.confirm_delete { tr("Confirm delete") } else { tr("Delete") },
++                  Kind::Quiet, Act::DeleteSyncedEvent);
++        return;
++    }
+     let (st, c) = (ui.st, ui.c);
+     let (whole, weeks) = (fixed.is_some() || st.month, fixed.unwrap_or_else(|| weeks(st)));
+     let today = st.today();
+@@ -691,6 +717,10 @@ pub fn day(ui: &mut Ui) {
+     for (i, ((_, end, title, place, own, link), (all_day, when))) in list.iter().zip(&times).enumerate() {
+         let mut r = day_row(w, i).inset(0.0, 2.0);
+         ui.plate(r, 11.0, c.card);
++        let edit = link.as_deref().and_then(|link| link.strip_prefix("djcalendar:"));
++        if let Some(data) = edit {
++            ui.spot(r, tr("Edit"), 11.0, Act::EditEvent(data.to_owned())).detail = title.clone();
++        }
+         let past = st.day < st.today() || !all_day && *end < st.now;
+         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
+         r.cut_left(18.0);
+@@ -698,7 +728,7 @@ pub fn day(ui: &mut Ui) {
+         if let Some(k) = own {
+             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
+         }
+-        if let Some(link) = link.as_ref().filter(|_| !past) {
++        if let Some(link) = link.as_ref().filter(|_| edit.is_none() && !past) {
+             let w = ui.p.measure(tr("Join"), 12.5, 600) + 22.0;
+             ui.button(r.cut_right(w + 5.0).center(w, 26.0), None, tr("Join"), Kind::Normal, Act::Join(link.clone())).detail = title.clone();
+             r.cut_right(6.0);
+diff --git a/crates/shell/src/views/settings.rs b/crates/shell/src/views/settings.rs
+index 5ef7dd4..b46f50e 100644
+--- a/crates/shell/src/views/settings.rs
++++ b/crates/shell/src/views/settings.rs
+@@ -73,7 +73,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
+     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
+     let mut a = a.inset(26.0, 16.0);
+     let mut head = a.cut_top(42.0);
+-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
++    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::CloseSettings);
+     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
+     a.cut_top(8.0);
+     // Measure the page by laying it out without painting.
+@@ -479,7 +479,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
+             "alerts.shots",
+             "alerts.downloads",
+         ],
+-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
++        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.settings_key", "general.shortcuts", "general.reverse_volume_scroll", "switcher.same_app"],
+         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+         Page::Feeds => &["weather.units", "weather.air"],
+         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+@@ -1166,27 +1166,15 @@ fn keys(l: &mut List) {
+     if cfg.general.win_key {
+         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
+     }
+-    l.section(tr("All shortcuts"));
+-    for (k, t) in [
+-        ("Win", tr("Start and search")),
+-        ("Win + 1…9", tr("Open or switch to an app on the bar")),
+-        ("Win + Shift + 1…9", tr("New window of that app")),
+-        ("Win + A", tr("Quick settings")),
+-        ("Win + X", tr("System tools")),
+-        ("Win + N", tr("Notifications")),
+-        ("Win + B", tr("Apps in the background")),
+-        ("Win + V", tr("What you copied")),
+-        ("Win + Ctrl + V", tr("Sound")),
+-        ("Alt + Tab", tr("Switch windows")),
+-        ("Ctrl + ↵", tr("Open a result as administrator")),
+-        ("Esc", tr("Close")),
+-    ] {
+-        if let Some(q) = l.row(t, "", 190.0) {
+-            let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+-            let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
+-            l.ui.plate(r, 8.0, l.ui.c.track);
+-            l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
+-        }
++    l.toggle(tr("Reverse volume scrolling"), tr("Change the wheel direction for volume controls"), cfg.general.reverse_volume_scroll, |c| {
++        c.general.reverse_volume_scroll ^= true
++    });
++    l.section(tr("Shortcut bindings"));
++    l.note(tr("Enter a shortcut and press Enter. Leave it blank to disable, or type Default to reset."));
++    for (i, row) in crate::shortcuts::bindings().iter().enumerate() {
++        let value = row.value(&cfg.general);
++        let hint = if value.is_empty() { tr("Disabled") } else { value };
++        l.field(&row.name, "", Field::Shortcut(i), hint);
+     }
+     l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+ }
+diff --git a/crates/shell/src/shortcuts.rs b/crates/shell/src/shortcuts.rs
+new file mode 100644
+index 0000000..0401193
+--- /dev/null
++++ b/crates/shell/src/shortcuts.rs
+@@ -0,0 +1,160 @@
++//! Smooth commands, their default keys and the user overrides.
++use smooth_core::config::General;
++use smooth_platform::keys::{Chord, Key};
++use windows::Win32::UI::Input::KeyboardAndMouse::*;
++
++pub struct Binding {
++    pub id: String,
++    pub name: String,
++    pub default: String,
++    pub key: Option<Key>,
++}
++
++pub fn bindings() -> Vec<Binding> {
++    let mut rows = Vec::new();
++    let mut add = |id: &str, name: &str, default: &str, key| rows.push(Binding {
++        id: id.into(), name: name.into(), default: default.into(), key,
++    });
++    add("start", "Start and search", "Win", Some(Key::Win));
++    add("search", "Search", "Win+S", Some(Key::Search));
++    add("quick", "Quick settings", "Win+A", Some(Key::Quick));
++    add("system", "System tools", "Win+X", Some(Key::System));
++    add("notifications", "Notifications", "Win+N", Some(Key::Notifications));
++    add("tray", "Apps in the background", "Win+B", Some(Key::Tray));
++    add("clipboard", "What you copied", "Win+V", Some(Key::Clips));
++    add("sound", "Sound", "Win+Ctrl+V", Some(Key::Sound));
++    add("switch", "Switch windows", "Alt+Tab", Some(Key::Switch(false)));
++    add("switch-app", "Switch windows of the current app", "Alt+Backtick", Some(Key::SwitchApp(false)));
++    add("volume-up", "Volume up", "VolumeUp", Some(Key::VolumeUp));
++    add("volume-down", "Volume down", "VolumeDown", Some(Key::VolumeDown));
++    add("mute", "Mute or unmute", "VolumeMute", Some(Key::Mute));
++    add("settings", "Open Smooth Settings", "Ctrl+Alt+H", Some(Key::Settings));
++    add("admin", "Open a result as administrator", "Ctrl+Enter", None);
++    add("close", "Close the current Smooth panel", "Esc", None);
++    add("close-window", "Close a window in the switcher", "Ctrl+W", None);
++    add("menu", "Open the focused item's menu", "Shift+F10", None);
++    add("clip-paste", "Paste a clipboard item", "Enter", None);
++    add("clip-copy", "Copy a clipboard item", "Ctrl+Enter", None);
++    add("clip-pin", "Pin a clipboard item", "Ctrl+P", None);
++    add("clip-preview", "Preview a clipboard item", "Space", None);
++    add("clip-delete", "Delete a clipboard item", "Delete", None);
++    add("clip-sort", "Change clipboard view", "Ctrl+Tab", None);
++    for n in 1..=9 {
++        add(&format!("app-{n}"), &format!("Open or switch to app {n}"), &format!("Win+{n}"), Some(Key::App(n - 1, false)));
++        add(&format!("new-app-{n}"), &format!("New window of app {n}"), &format!("Win+Shift+{n}"), Some(Key::App(n - 1, true)));
++    }
++    rows
++}
++
++impl Binding {
++    pub fn value<'a>(&'a self, config: &'a General) -> &'a str {
++        config.shortcuts.get(&self.id).map_or_else(
++            || if self.id == "settings" { config.settings_key.as_str() } else { self.default.as_str() },
++            String::as_str,
++        )
++    }
++}
++
++pub fn parse(text: &str) -> Option<Chord> {
++    let mut parts = text.rsplit('+');
++    let name = parts.next()?.trim().to_ascii_uppercase();
++    let key = match name.as_str() {
++        "ESC" | "ESCAPE" => VK_ESCAPE.0,
++        "ENTER" | "RETURN" => VK_RETURN.0,
++        "TAB" => VK_TAB.0,
++        "SPACE" => VK_SPACE.0,
++        "DELETE" => VK_DELETE.0,
++        "BACKTICK" => VK_OEM_3.0,
++        "VOLUMEUP" => VK_VOLUME_UP.0,
++        "VOLUMEDOWN" => VK_VOLUME_DOWN.0,
++        "VOLUMEMUTE" => VK_VOLUME_MUTE.0,
++        _ => match name.as_bytes() {
++            [key] if key.is_ascii_alphanumeric() => u16::from(*key),
++            _ => VK_F1.0 + name.strip_prefix('F')?.parse::<u16>().ok().filter(|n| (1..=12).contains(n))? - 1,
++        },
++    };
++    let mut modifiers = 0;
++    for part in parts {
++        let bit = match part.trim().to_ascii_lowercase().as_str() {
++            "ctrl" | "control" => Chord::CTRL,
++            "alt" => Chord::ALT,
++            "shift" => Chord::SHIFT,
++            "win" => Chord::WIN,
++            _ => return None,
++        };
++        if modifiers & bit != 0 { return None; }
++        modifiers |= bit;
++    }
++    Some(Chord { key, modifiers })
++}
++
++pub fn global(config: &General) -> (u64, Vec<(Chord, Key)>) {
++    let mut replaced = 0;
++    let mut chords = Vec::new();
++    for row in bindings() {
++        let Some(key) = row.key else { continue };
++        let value = row.value(config);
++        if key != Key::Settings && value.eq_ignore_ascii_case(&row.default) { continue; }
++        if value.is_empty() {
++            replaced |= key.binding();
++        } else if let Some(chord) = parse(value).filter(|c| valid_global(*c)) {
++            replaced |= key.binding();
++            chords.push((chord, key));
++        }
++    }
++    if config.shortcuts.contains_key("close-window") {
++        replaced |= smooth_platform::keys::CUSTOM_SWITCHER_CLOSE;
++    }
++    (replaced, chords)
++}
++
++fn valid_global(chord: Chord) -> bool {
++    chord.modifiers & (Chord::CTRL | Chord::ALT | Chord::WIN) != 0
++        || matches!(VIRTUAL_KEY(chord.key), VK_VOLUME_UP | VK_VOLUME_DOWN | VK_VOLUME_MUTE)
++}
++
++pub fn validate(config: &General, row: &Binding, value: &str) -> Result<(), &'static str> {
++    if value.is_empty() || value.eq_ignore_ascii_case(&row.default) { return Ok(()); }
++    let chord = parse(value).ok_or("Enter a shortcut such as Ctrl+Alt+H.")?;
++    if row.key.is_some() && !valid_global(chord) {
++        return Err("A global shortcut needs Ctrl, Alt or Win, or a volume key.");
++    }
++    if bindings().iter().any(|other| other.id != row.id && other.key.is_some() == row.key.is_some()
++        && other.id.starts_with("clip-") == row.id.starts_with("clip-")
++        && parse(other.value(config)) == Some(chord)) {
++        return Err("That shortcut is already assigned.");
++    }
++    Ok(())
++}
++
++pub fn local(config: &General, id: &str, key: u16, modifiers: u8) -> bool {
++    let Some(text) = config.shortcuts.get(id) else { return false };
++    parse(text) == Some(Chord { key, modifiers })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn changing_or_disabling_a_global_key_replaces_its_original() {
++        let mut config = General::default();
++        config.shortcuts.insert("quick".into(), "Ctrl+Alt+Q".into());
++        config.shortcuts.insert("volume-down".into(), String::new());
++        let (replaced, chords) = global(&config);
++        assert_eq!(replaced & Key::Quick.binding(), Key::Quick.binding());
++        assert_eq!(replaced & Key::VolumeDown.binding(), Key::VolumeDown.binding());
++        assert!(chords.contains(&(parse("Ctrl+Alt+Q").unwrap(), Key::Quick)));
++        assert!(!chords.iter().any(|(_, key)| *key == Key::VolumeDown));
++    }
++
++    #[test]
++    fn a_shortcut_cannot_take_another_global_actions_key() {
++        let config = General::default();
++        let rows = bindings();
++        let settings = rows.iter().find(|row| row.id == "settings").unwrap();
++        assert!(validate(&config, settings, "win+a").is_err());
++        assert!(validate(&config, settings, "h").is_err());
++        assert!(validate(&config, settings, "Ctrl+Alt+F12").is_ok());
++    }
++}

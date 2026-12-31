@@ -1,0 +1,10 @@
+{
+  "WinOrbit": {
+    "url": "https://github.com/Mahadi-Siraj/WinOrbit",
+    "commit": "27409cda4dd80a06c7a3734b25a411a7a4d52ee8"
+  },
+  "smooth": {
+    "url": "https://github.com/fursonek/smooth",
+    "commit": "0b93af734ee2cc3ff02f89d10e24eb874bd22107"
+  }
+}
