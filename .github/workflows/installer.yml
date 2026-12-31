@@ -1,6 +1,9 @@
 name: SmoothOrbit installer
 
 on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       version:
@@ -63,7 +66,7 @@ jobs:
             throw "Build did not produce $installer."
           }
           $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $(Split-Path -Leaf $installer)" | Set-Content -LiteralPath build/SHA256SUMS.txt -Encoding ascii
+          "$hash  $(Split-Path -Leaf $installer)`n" | Set-Content -LiteralPath build/SHA256SUMS.txt -Encoding ascii -NoNewline
           "installer=$installer" >> $env:GITHUB_OUTPUT
 
       - name: Verify installation
@@ -108,7 +111,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER: ${{ steps.build.outputs.installer }}
-        run: gh attestation verify "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/installer.yml"
+        run: |
+          $commit = git rev-parse HEAD
+          gh attestation verify "$env:INSTALLER" --repo "$env:GITHUB_REPOSITORY" --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/installer.yml" --source-digest "$commit" --deny-self-hosted-runners
 
       - name: Upload installer and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

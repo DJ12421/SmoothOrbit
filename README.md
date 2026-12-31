@@ -55,6 +55,16 @@ For a source checkout that already has the old patches applied, build from a fre
 
 When publishing an installer, make the matching source and build inputs available alongside it and include the required notices for bundled dependencies.
 
+### GitHub installer builds
+
+Use [Actions → SmoothOrbit installer](https://github.com/DJ12421/SmoothOrbit/actions/workflows/installer.yml) to build an installer on demand. A manual build uploads the installer and its SHA-256 checksum to the workflow run.
+
+Pushing a version tag such as `v0.1.0` builds and checks the installer, then attaches it and the checksum to a **draft** GitHub Release for review. To verify a downloaded installer with the GitHub CLI, run:
+
+```powershell
+gh attestation verify .\SmoothOrbit-Setup-0.1.0-x64.exe --repo DJ12421/SmoothOrbit --signer-workflow DJ12421/SmoothOrbit/.github/workflows/installer.yml
+```
+
 ## Repository layout
 
 | Path | Purpose |
