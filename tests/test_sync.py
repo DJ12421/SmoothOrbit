@@ -13,6 +13,22 @@ EVENT = dict(title="Check",start=1800000000,end=1800003600,all_day=False)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_data_upgrade_preserves_original_and_existing_destination(self):
+        with TemporaryDirectory() as temp:
+            legacy = Path(temp) / "legacy"
+            legacy.mkdir()
+            old_ledger = legacy / "events.sqlite"
+            old_ledger.write_bytes(b"previous ledger")
+            root = Path(temp) / "SmoothOrbit"
+
+            bridge.prepare_data_dir(root, legacy)
+            self.assertEqual((root / old_ledger.name).read_bytes(), old_ledger.read_bytes())
+
+            (root / old_ledger.name).write_bytes(b"new ledger")
+            bridge.prepare_data_dir(root, legacy)
+            self.assertEqual((root / old_ledger.name).read_bytes(), b"new ledger")
+            self.assertEqual(old_ledger.read_bytes(), b"previous ledger")
+
     def test_installed_launcher_uses_packaged_clients(self):
         root = Path("installed")
         with patch.object(bridge.sys, "frozen", True, create=True), \

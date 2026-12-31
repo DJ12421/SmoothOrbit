@@ -50,6 +50,7 @@ if ($Build -or $InstallerVersion -or !(Test-Path -LiteralPath $pythonw) -or !(Te
     Run dotnet @('publish',$project,'-c','Release','-o','build/WinOrbit')
     Run cargo $cargoBuild
 }
+Run $python @($bridge, '--prepare-data')
 Start-Process -FilePath $pythonw -ArgumentList ('"' + $bridge + '"') -WindowStyle Hidden
 foreach ($target in @($win,$smooth)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($target)

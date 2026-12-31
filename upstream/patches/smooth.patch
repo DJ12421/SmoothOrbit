@@ -268,7 +268,7 @@ diff --git a/crates/shell/src/acts.rs b/crates/shell/src/acts.rs
 index 771859b..69d07ef 100644
 --- a/crates/shell/src/acts.rs
 +++ b/crates/shell/src/acts.rs
-@@ -8,19 +8,65 @@ use crate::views::topic;
+@@ -8,19 +8,73 @@ use crate::views::topic;
  use crate::win;
  use smooth_core::agents::Maker;
  use smooth_core::config::{Island, Several, Tool, Tools};
@@ -287,11 +287,19 @@ index 771859b..69d07ef 100644
  use std::time::{Duration, Instant};
  use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
  
-+fn dj_send(row: &serde_json::Value, extension: &str) -> bool {
-+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return false };
++pub(crate) fn shared_calendar_dir() -> Option<std::path::PathBuf> {
++    if let Some(path) = std::env::var_os("SMOOTHORBIT_HOME") {
++        return Some(path.into());
++    }
++    let base = std::env::var_os("LOCALAPPDATA")?;
++    Some(std::path::PathBuf::from(base).join("SmoothOrbit"))
++}
++
++fn send_calendar_change(row: &serde_json::Value, extension: &str) -> bool {
++    let Some(base) = shared_calendar_dir() else { return false };
 +    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return false };
 +    let name = format!("smooth-{}-{}.{extension}", std::process::id(), now.as_nanos());
-+    let path = std::path::PathBuf::from(base).join("DJCalendar").join(name);
++    let path = base.join(name);
 +    smooth_core::store::write_atomic(&path, row.to_string().as_bytes()).is_ok()
 +}
 +
@@ -335,7 +343,7 @@ index 771859b..69d07ef 100644
  /// Where an action was started.
  #[derive(Clone, Copy)]
  pub struct At {
-@@ -127,6 +173,7 @@ impl App {
+@@ -127,6 +181,7 @@ impl App {
              }
              // It must not take the keyboard from whatever the screenshot is for.
              Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -343,7 +351,7 @@ index 771859b..69d07ef 100644
              Act::Open(w) => {
                  let from = matches!(w, What::Windows(_)).then_some(at.from);
                  self.open(w, Some(at.monitor), from)
-@@ -144,6 +191,7 @@ impl App {
+@@ -144,6 +199,7 @@ impl App {
                  }
              }
              Act::Close => self.close(true),
@@ -351,7 +359,7 @@ index 771859b..69d07ef 100644
              // The menu has the keyboard at the moment.
              Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
  
-@@ -345,7 +393,41 @@ impl App {
+@@ -345,7 +401,41 @@ impl App {
                  self.timer_changed();
              }
  
@@ -386,14 +394,14 @@ index 771859b..69d07ef 100644
 +                }
 +            }
              Act::Join(link) => {
-+                if let Some(data) = link.strip_prefix("djcalendar:") {
++                if let Some(data) = link.strip_prefix("smoothorbit:event:") {
 +                    self.act(Act::EditEvent(data.to_owned()), at);
 +                    return;
 +                }
                  if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
                      self.dismiss(0);
                  }
-@@ -797,20 +879,18 @@ impl App {
+@@ -797,20 +887,18 @@ impl App {
      fn turn_to(&mut self, id: &str, w: &[isize]) {
          let front = w.iter().position(|h| *h == self.st.active);
          let away = front.is_some_and(|i| wins::minimized(w[i]));
@@ -415,7 +423,7 @@ index 771859b..69d07ef 100644
                  self.poke(id, Poke::Hop(STEP));
                  wins::activate(w[0]);
              }
-@@ -1002,7 +1082,29 @@ impl App {
+@@ -1002,7 +1090,29 @@ impl App {
              a.dirty |= topic::EDIT;
          };
          match f {
@@ -445,7 +453,7 @@ index 771859b..69d07ef 100644
              Field::FolderName => self.set_field(None),
              Field::Todo | Field::Agenda => {
                  let today = self.st.today();
-@@ -1016,12 +1118,8 @@ impl App {
+@@ -1016,12 +1126,8 @@ impl App {
                          self.todos_changed();
                      }
                      (_, m) => {
@@ -455,12 +463,12 @@ index 771859b..69d07ef 100644
 -                            self.st.day = day;
 -                        }
 -                        self.written = Some(self.st.own.len() - 1);
-+                        if !dj_send(&serde_json::json!({"create": true, "title": e.title, "start": day.at(m.unwrap_or(0)), "all_day": m.is_none()}), "request") { return; }
++                        if !send_calendar_change(&serde_json::json!({"create": true, "title": e.title, "start": day.at(m.unwrap_or(0)), "all_day": m.is_none()}), "request") { return; }
 +                        self.st.day = day;
                      }
                  }
                  clear(self);
-@@ -1084,6 +1182,40 @@ impl App {
+@@ -1084,6 +1190,40 @@ impl App {
              Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
          }
      }
@@ -490,7 +498,7 @@ index 771859b..69d07ef 100644
 +    fn queue_event_edit(&mut self, value: serde_json::Value) {
 +        let Some(edit) = self.st.event_edit.as_mut() else { return };
 +        let delta = serde_json::json!({"id": edit.id, "base": edit.rev, "value": value});
-+        if dj_send(&delta, "delta") {
++        if send_calendar_change(&delta, "delta") {
 +            self.close_event_edit();
 +        } else {
 +            edit.error = "Could not queue the change. Try again.";
@@ -519,16 +527,16 @@ index e4a0142..36b25b3 100644
  const TODOS: &str = "todos.json";
 -const OWN: &str = "events.json";
 +
-+fn dj_refresh(events: &mut Vec<smooth_core::ics::Event>) {
-+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
-+    let Ok(data) = std::fs::read(std::path::PathBuf::from(base).join("DJCalendar/events.json")) else { return };
++fn refresh_shared_events(events: &mut Vec<smooth_core::ics::Event>) {
++    let Some(base) = crate::acts::shared_calendar_dir() else { return };
++    let Ok(data) = std::fs::read(base.join("events.json")) else { return };
 +    let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(&data) else { return };
-+    events.retain(|e| !e.link.as_deref().is_some_and(|s|s.starts_with("djcalendar:")));
++    events.retain(|e| !e.link.as_deref().is_some_and(|s|s.starts_with("smoothorbit:event:")));
 +    for row in rows {
 +        events.push(smooth_core::ics::Event {
 +            title: row["title"].as_str().unwrap_or_default().to_owned(), place: String::new(),
 +            start: row["start"].as_i64().unwrap_or_default(), end: row["end"].as_i64().unwrap_or_default(),
-+            all_day: row["all_day"].as_bool().unwrap_or(false), link: Some(format!("djcalendar:{row}"))
++            all_day: row["all_day"].as_bool().unwrap_or(false), link: Some(format!("smoothorbit:event:{row}"))
 +        });
 +    }
 +    events.sort_by_key(|e|e.start);
@@ -541,7 +549,7 @@ index e4a0142..36b25b3 100644
          st.user = util::user_name();
          st.todos = store::load(&file(TODOS));
 -        st.own = store::load(&file(OWN));
-+        // CalendarSync imports the legacy events file into its durable ledger.
++        // SmoothOrbit imports the legacy events file into its durable ledger.
          st.stash = store::load_with(&file(STASH), vault::unseal);
          st.stash.most = Some(st.cfg.feeds.remember);
          st.screen = store::load(&file(SCREEN));
@@ -560,7 +568,7 @@ index e4a0142..36b25b3 100644
              Tick::StartGroup => self.arm_start_group(),
 +            Tick::CalendarSync => {
 +                let previous = self.st.events.clone();
-+                dj_refresh(&mut self.st.events);
++                refresh_shared_events(&mut self.st.events);
 +                if previous != self.st.events { self.dirty |= topic::AGENDA; }
 +                self.after(Tick::CalendarSync, 2000);
 +            }
@@ -589,7 +597,7 @@ index e4a0142..36b25b3 100644
              }
              Msg::Events(_, v) => {
                  st.events = v;
-+                dj_refresh(&mut st.events);
++                refresh_shared_events(&mut st.events);
                  self.dirty |= topic::AGENDA;
              }
              Msg::Github(_, v) => {
@@ -789,7 +797,7 @@ index e4a0142..36b25b3 100644
          }
          // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
 -        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
-+        // Custom builds are updated from the CalendarSync checkout.
++        // Custom builds are updated from the SmoothOrbit checkout.
          // By then the old copy has seen that this one is well.
          self.after(Tick::Clean, 40_000);
          let own = own.to_string();
@@ -1488,7 +1496,7 @@ index d4e917d..54632f6 100644
      for (i, ((_, end, title, place, own, link), (all_day, when))) in list.iter().zip(&times).enumerate() {
          let mut r = day_row(w, i).inset(0.0, 2.0);
          ui.plate(r, 11.0, c.card);
-+        let edit = link.as_deref().and_then(|link| link.strip_prefix("djcalendar:"));
++        let edit = link.as_deref().and_then(|link| link.strip_prefix("smoothorbit:event:"));
 +        if let Some(data) = edit {
 +            ui.spot(r, tr("Edit"), 11.0, Act::EditEvent(data.to_owned())).detail = title.clone();
 +        }

@@ -21,9 +21,9 @@ def prepare():
         if subprocess.run(git+["apply","--reverse","--check",patch],capture_output=True).returncode:
             subprocess.run(git+["apply","--check",patch],check=True)
             subprocess.run(git+["apply",patch],check=True)
-    src = UPSTREAM / "patches" / "DjBridge.cs"
-    dest = ROOT/"WinOrbit/src/WinOrbit/DjBridge.cs"
-    if dest.exists() and dest.read_bytes() != src.read_bytes():
+    src = UPSTREAM / "patches" / "SmoothOrbitBridge.cs"
+    dest = ROOT / "WinOrbit/src/WinOrbit" / src.name
+    if dest.exists() and dest.read_text(encoding="utf-8") != src.read_text(encoding="utf-8"):
         raise RuntimeError(f"Local changes in {dest}. Compare with {src} before rebuilding.")
     if not dest.exists():
         shutil.copyfile(src,dest)

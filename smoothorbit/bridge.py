@@ -1,11 +1,14 @@
 """Interactive Google Calendar adapter for the custom Windows clients."""
 import datetime as dt
 import hashlib, json, os, subprocess, sys, threading, time, uuid
+import shutil
 from smoothorbit.ledger import Ledger, content
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from tkinter import Tk, Label, Entry, Button, messagebox
 
-ROOT = Path(os.environ.get("CALENDARSYNC_HOME", Path(os.environ["LOCALAPPDATA"]) / "DJCalendar"))
+DEFAULT_ROOT = Path(os.environ["LOCALAPPDATA"]) / "SmoothOrbit"
+ROOT = Path(os.environ.get("SMOOTHORBIT_HOME", DEFAULT_ROOT))
 APP_ROOT = Path(__file__).resolve().parents[1]
 EPOCH = dt.datetime(1970,1,1)
 ZONE = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -318,11 +321,37 @@ def launch_clients():
             windll.kernel32.SetDllDirectoryW(sys._MEIPASS)
 
 
+def prepare_data_dir(root, legacy):
+    import msvcrt
+    if not root.exists() and legacy.is_dir():
+        with (legacy / "lock").open("a+b") as lock:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise OSError("Quit the previous calendar bridge before starting SmoothOrbit.") from exc
+            if not root.exists():
+                with TemporaryDirectory(dir=root.parent) as temp:
+                    staging = Path(temp) / "data"
+                    shutil.copytree(legacy, staging, ignore=shutil.ignore_patterns("lock", "*-shm"))
+                    staging.rename(root)
+    root.mkdir(parents=True, exist_ok=True)
+
+
 def main():
     import msvcrt
-    ROOT.mkdir(parents=True, exist_ok=True)
     if "--editor" in sys.argv:
         editor(json.loads(sys.argv[-1]))
+        return
+    # Only the default location upgrades automatically. Custom homes stay explicit.
+    legacy = DEFAULT_ROOT.with_name("DJCalendar") if ROOT == DEFAULT_ROOT else ROOT
+    try:
+        prepare_data_dir(ROOT, legacy)
+    except OSError as exc:
+        if "--prepare-data" in sys.argv:
+            raise
+        messagebox.showerror("SmoothOrbit", f"Could not prepare the data folder.\n\n{exc}")
+        return
+    if "--prepare-data" in sys.argv:
         return
     if getattr(sys, "frozen", False) or "--launch" in sys.argv:
         try:

@@ -12,13 +12,13 @@ using WinOrbit.Core;
 
 namespace WinOrbit;
 
-internal static class DjBridge
+internal static class SmoothOrbitBridge
 {
     internal record Row(string id, string title, long start, long end, bool all_day, int rev);
     internal record Edit(string id, [property: JsonPropertyName("base")] int Base, Row? value);
     internal record Batch(string receipt, Dictionary<string, Row> submitted, List<Edit> edits);
-    private static readonly string Dir = Environment.GetEnvironmentVariable("CALENDARSYNC_HOME")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DJCalendar");
+    private static readonly string Dir = Environment.GetEnvironmentVariable("SMOOTHORBIT_HOME")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SmoothOrbit");
     private static readonly DateTime Epoch = new(1970, 1, 1);
     private static string Key(CalendarEvent ev) => ev.CalendarSyncId ?? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("WinOrbit/" + ev.Id))).ToLowerInvariant();
     private static string FileAt(string name) => Path.Combine(Dir, name);
@@ -117,7 +117,7 @@ internal static class DjBridge
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         timer.Tick += (_, _) => {
             try { Refresh(); }
-            catch (Exception e) { Log.Warn("CalendarSync: " + e.GetType().Name); }
+            catch (Exception e) { Log.Warn("SmoothOrbit: " + e.GetType().Name); }
         };
         timer.Start();
     }
