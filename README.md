@@ -39,7 +39,7 @@ These upstream previews show the desktop features included in SmoothOrbit.
 
 ## Install
 
-When a setup build is available, download `SmoothOrbit-Setup-<version>-x64.exe` from [Releases](https://github.com/DJ12421/SmoothOrbit/releases) and click **Install**. Open **SmoothOrbit** from the desktop or Start menu to start both components and the tray app. Setup installs for the current user on x64 Windows 10 (build 19041 or later) or Windows 11 and includes the app runtimes.
+Download `SmoothOrbit-Setup-<version>-x64.exe` from [Releases](https://github.com/DJ12421/SmoothOrbit/releases) and click **Install**. Open **SmoothOrbit** from the desktop or Start menu to start both components and the tray app. Use x64 Windows 11 for the full bundle, since Smooth requires Windows 11. Setup installs for the current user and includes the app runtimes.
 
 If you're switching from a development checkout or already run Smooth or WinOrbit separately, exit those copies before opening SmoothOrbit so the bundle starts its own binaries.
 
